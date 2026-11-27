@@ -187,11 +187,13 @@ const STUFEN_CHECKLISTEN = {
       "Datenrate etwa 50",
       "IMU still: Betrag etwa 1.00 g, Gyro etwa 0 °/s",
       "IMU kippen: Neigung ändert sich (flach = etwa 0°, hochkant = etwa ±90°)",
-      "IMU drehen: Gyro-Wert schlägt aus und geht danach wieder auf etwa 0"],
+      "IMU drehen: Gyro-Wert schlägt aus und geht danach wieder auf etwa 0",
+      "IMU still hinlegen, «IMU 1 null setzen»: danach Neigung und Gyro etwa 0 (Ereignis zeigt den alten Versatz)"],
   2: ["Ereignis «IMU 2 (Unterarm) gefunden» (AD0 an 3V3 → Adresse 0x69)",
       "IMU 2 still: Betrag etwa 1.00 g, Gyro etwa 0 °/s",
       "Nur IMU 2 kippen: nur die orange Linie bewegt sich (sonst sind die IMUs vertauscht)",
-      "Am Arm: welche IMU-Achse zeigt entlang dem Arm? Beim Beugen ändern sich beide Neigungen"],
+      "Am Arm: welche IMU-Achse zeigt entlang dem Arm? Beim Beugen ändern sich beide Neigungen",
+      "IMU 2 still halten, «IMU 2 null setzen»: danach Neigung und Gyro von IMU 2 etwa 0"],
   3: ["Arm gestreckt, «Referenz setzen» drücken, Zustand wird «Bereit»",
       "Überstrecken: Abweichung steigt (positiv!), ab dem Grenzwert wird «Zu weit» rot",
       "Zurück: «Zu weit» geht erst unter Grenzwert − Hysterese aus",
@@ -242,7 +244,7 @@ function imuAusZahlen(z) {
   if (ok !== 0 && ok !== 1) return null;
   for (const a of [ax, ay, az]) { if (a < -20000 || a > 20000) return null; }   // höchstens ±20 g
   for (const g of [gx, gy, gz]) { if (g < -3000 || g > 3000) return null; }     // höchstens ±3000 °/s
-  if (neigungZehntel < -900 || neigungZehntel > 900) return null;               // ±90 Grad
+  if (neigungZehntel < -1800 || neigungZehntel > 1800) return null;             // ±180 Grad (mit Nullpunkt)
   return {
     ok: ok === 1,
     ax: ax / 1000, ay: ay / 1000, az: az / 1000,
@@ -299,7 +301,7 @@ function zeileVerarbeiten(zeile, empfangMs) {
     const imu2 = imuAusZahlen(zahlen.slice(9, 17));
     const [winkelZehntel, abwZehntel, zuWeit, zustand] = zahlen.slice(17, 21);
     if (zeitMs < 0 || imu1 === null || imu2 === null) return false;
-    if (winkelZehntel < -1800 || winkelZehntel > 1800 || abwZehntel < -3600 || abwZehntel > 3600) return false;
+    if (winkelZehntel < -3600 || winkelZehntel > 3600 || abwZehntel < -7200 || abwZehntel > 7200) return false;
     if (zuWeit !== 0 && zuWeit !== 1) return false;
     if (zustand < 0 || zustand >= ZUSTANDSTEXTE.length) return false;
 
@@ -593,7 +595,10 @@ if (typeof document !== "undefined") {
       '<div><div class="name">Betrag</div><div class="wert" id="imu' + nummer + 'betrag">–</div></div>' +
       '<div><div class="name">Neigung</div><div class="wert" id="imu' + nummer + 'neigung">–</div></div>' +
       '</div>' +
-      '<div class="imu-hinweis" id="imu' + nummer + 'hinweis" hidden></div>';
+      '<div class="imu-hinweis" id="imu' + nummer + 'hinweis" hidden></div>' +
+      '<div class="knoepfe" style="margin:8px 0 0">' +
+      '<button id="knopfNull' + nummer + '" disabled>IMU ' + (nummer + 1) + ' null setzen</button>' +
+      '</div>';
   }
   imuKarteBauen(0);
   imuKarteBauen(1);
@@ -669,6 +674,13 @@ if (typeof document !== "undefined") {
   function referenzSetzen() {
     aufzeichnungAktion("GUI: Referenz setzen gedrückt", Date.now());
     senden("\n", "Referenz wird gemessen: Arm 1 s gestreckt und ruhig halten.");
+  }
+
+  // Knopf «IMU 1 null setzen» / «IMU 2 null setzen»: schickt 'a' bzw. 'b'.
+  // Der Feather misst 1 s und zieht den Mittelwert danach von Neigung und Gyro ab.
+  function nullSetzen(nummer) {
+    aufzeichnungAktion("GUI: IMU " + (nummer + 1) + " null setzen gedrückt", Date.now());
+    senden(nummer === 0 ? "a" : "b", "IMU " + (nummer + 1) + " wird genullt: 1 s still halten.");
   }
 
   // Knopf «Stufe 1» bis «Stufe 5»: schickt die Ziffer.
@@ -815,6 +827,8 @@ if (typeof document !== "undefined") {
 
   knopfVerbinden.addEventListener("click", verbinden);
   knopfReferenz.addEventListener("click", referenzSetzen);
+  document.getElementById("knopfNull0").addEventListener("click", function () { nullSetzen(0); });
+  document.getElementById("knopfNull1").addEventListener("click", function () { nullSetzen(1); });
   for (let nummer = 1; nummer <= 5; nummer++) {
     document.getElementById("knopfStufe" + nummer).addEventListener("click", function () { stufeWaehlen(nummer); });
   }
@@ -972,6 +986,8 @@ if (typeof document !== "undefined") {
     document.getElementById("karteMotor").hidden = st < 5 || st === 6;
     knopfReferenz.hidden = st < 3 || st === 6;
     knopfReferenz.disabled = !stufenTest;
+    document.getElementById("knopfNull0").disabled = !stufenTest;
+    document.getElementById("knopfNull1").disabled = !stufenTest;
     document.getElementById("diagrammTitel").textContent = st <= 2
       ? "Neigung der IMUs (letzte 10 s). Blau = IMU 1 Oberarm, orange = IMU 2 Unterarm."
       : "Abweichung in Grad (letzte 10 s), rote Linie = Grenzwert. Positiv = Richtung Überstreckung.";

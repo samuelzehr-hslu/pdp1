@@ -25,7 +25,8 @@ Für den alten Uno-Code (`jointsense/jointsense.ino`) gibt es das GUI `tools/gui
 |---|---|
 | IMU-Karte | Status (OK / antwortet nicht), Beschleunigung x, y, z in g, Gyro x, y, z in Grad/s, Betrag, Neigung |
 | Betrag | Gesamte Beschleunigung. Liegt die IMU still, ist das etwa **1.00 g** (die Erdanziehung) |
-| Neigung | Kippwinkel der IMU, −90° bis +90° |
+| Neigung | Kippwinkel der IMU, −90° bis +90° (nach «null setzen»: Abweichung von der genullten Lage) |
+| «IMU 1/2 null setzen» | IMU 1 s still halten. Danach zeigt sie in dieser Lage Neigung 0 und Gyro 0. Löscht die Referenz |
 | Winkel (ab Stufe 3) | Neigung Unterarm − Neigung Oberarm |
 | Abweichung (ab Stufe 3) | Winkel minus Referenz. **Positiv = Richtung Überstreckung** |
 | Zu weit / LED / Motor | Alarm (LED = rote LED auf dem Feather). Im Stufen-Test sind diese drei immer gleich (LED ab Stufe 4, Motor ab Stufe 5) |
@@ -53,5 +54,5 @@ Der Feather schickt Textzeilen mit 115200 Baud:
   50 Mal pro Sekunde. ax/ay/az in tausendstel g, gx/gy/gz in Grad/s, Winkel in Zehntelgrad.
 - `E,<text>`: Ereignisse
 
-Das GUI schickt `1` bis `5` (Stufe wechseln) und Enter (Referenz setzen), aber nur, wenn es vorher eine `S`-Zeile gesehen hat.
+Das GUI schickt `1` bis `5` (Stufe wechseln), Enter (Referenz setzen), `a`/`b` (IMU 1/2 null setzen), aber nur, wenn es vorher eine `S`-Zeile gesehen hat.
 Kommen viele unbekannte Zeilen und keine `S`-Zeile, läuft ein anderer Sketch: Dann zeigt das GUI «Stufe 6 – anderer Code».

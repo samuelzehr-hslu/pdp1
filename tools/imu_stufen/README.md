@@ -37,8 +37,12 @@ Diese IMU-Verdrahtung steht noch **nicht** in der README. Bewährt sie sich, bit
 4. Checkliste der Stufe abhaken. Ist alles ok → Knopf **«Stufe 2»** drücken. **Kein neues Hochladen nötig.**
 5. Ab Stufe 3: Arm gestreckt halten → **«Referenz setzen»** (oder ab Stufe 4 die Taste) → 1 Sekunde ruhig halten.
    Die Referenz bleibt erhalten, wenn ihr die Stufe wechselt.
+6. **IMU null setzen** (Knopf in der IMU-Karte, IMU 2 ab Stufe 2): IMU 1 Sekunde still halten. Der Feather merkt sich
+   Neigung und Gyro und zieht sie danach ab: In dieser Lage zeigt die IMU Neigung 0 und Gyro 0. Eine IMU nach der anderen.
+   Das Ereignis zeigt, wie gross der Versatz war (notieren!). Gilt bis zum Ausschalten. Danach Referenz neu setzen
+   (sie wird beim Null setzen gelöscht, weil sich der Winkel verschiebt).
 
-Ohne GUI geht es auch im Seriellen Monitor (115200 Baud): `1` bis `5` tippen = Stufe wechseln, Enter = Referenz setzen.
+Ohne GUI geht es auch im Seriellen Monitor (115200 Baud): `1` bis `5` tippen = Stufe wechseln, Enter = Referenz setzen, `a` = IMU 1 null setzen, `b` = IMU 2 null setzen.
 
 ## Was ist anders als im richtigen Code?
 

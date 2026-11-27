@@ -12,6 +12,8 @@
 // Nur EINMAL hochladen. Die Stufe wechselt man im GUI (tools/gui_imu_stufen/imu_stufen_live.html)
 // oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 5.
 // Enter = Referenz setzen (ab Stufe 3). Nach dem Einschalten läuft Stufe 1.
+// 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen (ab Stufe 2): IMU 1 s still halten,
+// danach zeigt sie in dieser Lage Neigung 0 und Gyro 0. Gilt bis zum Ausschalten.
 //
 // Absichtlich NICHT drin: Sensorfusion mit Gyro und Scharnier-Achse, Einmessen in 2 Schritten,
 // Watchdog, Fehlermuster am Motor. Fehler werden hier nur EINMAL gemeldet.
@@ -22,13 +24,14 @@
 //   D,<zeit ms>,<IMU 1: ok,ax,ay,az,gx,gy,gz,neigung>,<IMU 2: gleich>,<winkel>,<abweichung>,<zu weit>,<zustand>
 //       ok = 0/1, ax/ay/az in tausendstel g (1000 = 1 g), gx/gy/gz in Grad/s,
 //       neigung, winkel, abweichung in Zehntelgrad (123 = 12.3 Grad). 50 Mal pro Sekunde.
+//       Neigung und Gyro sind schon mit dem Nullpunkt verrechnet (Neigung darum -180 bis +180).
 //   E,<text>                                      Ereignis
 //
 // Aufbau dieser Datei:
 //   1. Einstellungen und Variablen
 //   2. setup() und loop()
 //   3. STUFE wechseln
-//   4. MESSEN und REFERENZ
+//   4. MESSEN und REFERENZ (4b. NULL SETZEN)
 //   5. IMU (MPU6050 über I2C)
 //   6. MOTOR (DRV2605L über I2C)
 //   7. TASTE und SERIAL
@@ -52,6 +55,7 @@ const uint8_t MOTOR_STAERKE = 100;      // Stärke der Vibration 0 bis 127 (wie 
 const unsigned long SERIAL_BAUD = 115200;
 const uint32_t MESS_INTERVALL_MS = 20;      // 50 Messungen pro Sekunde
 const int REFERENZ_ANZAHL = 50;             // Referenz = Mittelwert aus 50 Messungen (1 Sekunde)
+const int NULLPUNKT_ANZAHL = 50;            // Nullpunkt = Mittelwert aus 50 Messungen (1 Sekunde)
 const uint32_t TASTE_ENTPRELL_MS = 30;      // Taste muss 30 ms ruhig sein
 const uint32_t I2C_ZEITLIMIT_MS = 10;       // höchstens 10 ms pro I2C-Befehl
 const int SERIAL_MAX_PRO_LOOP = 64;         // höchstens so viele Zeichen pro loop() lesen
@@ -93,7 +97,11 @@ struct ImuDaten {
   bool ok = false;                 // hat die IMU bei der letzten Messung geantwortet?
   int16_t ax = 0, ay = 0, az = 0;  // Beschleunigung, Rohwerte
   int16_t gx = 0, gy = 0, gz = 0;  // Drehgeschwindigkeit (Gyro), Rohwerte
-  float neigung = 0.0f;            // Neigung in Grad
+  float neigung = 0.0f;            // Neigung in Grad (schon mit Nullpunkt verrechnet)
+
+  // Nullpunkt (Knopf «null setzen»): diese Werte werden von jeder Messung abgezogen.
+  float neigungNull = 0.0f;        // Grad
+  float gxNull = 0.0f, gyNull = 0.0f, gzNull = 0.0f;  // Grad/s
 };
 ImuDaten imu[2];                   // imu[0] = IMU 1 (Oberarm), imu[1] = IMU 2 (Unterarm)
 const uint8_t IMU_ADRESSE[2] = {IMU1_ADRESSE, IMU2_ADRESSE};
@@ -104,6 +112,11 @@ bool referenzDa = false;           // wurde schon eine Referenz gesetzt?
 bool referenzLaeuft = false;       // werden gerade Messungen für die Referenz gesammelt?
 int referenzZaehler = 0;
 float referenzSumme = 0.0f;
+
+int nullImu = -1;                  // welche IMU gerade genullt wird (0 oder 1), -1 = keine
+int nullZaehler = 0;
+float nullSummeNeigung = 0.0f;     // Summen der ROHEN Werte (ohne alten Nullpunkt)
+float nullSummeGx = 0.0f, nullSummeGy = 0.0f, nullSummeGz = 0.0f;
 
 GrenzwertZustand grenzwertZustand; // aus stufen_logik.h
 bool zuWeit = false;               // Ergebnis der Grenzwert-Prüfung
@@ -201,7 +214,8 @@ void stufeWechseln(int neueStufe) {
   grenzwertZustand = GrenzwertZustand{};
   zuWeit = false;
   referenzLaeuft = false;   // eine halbe Referenz-Messung wird verworfen
-  // Die Referenz selbst bleibt erhalten, damit man nicht bei jeder Stufe neu messen muss.
+  nullImu = -1;             // ein halbes Null-Setzen auch
+  // Referenz und Nullpunkte bleiben erhalten, damit man nicht bei jeder Stufe neu messen muss.
 
   stufe = neueStufe;
   stufeSenden();
@@ -276,6 +290,10 @@ void referenzStarten() {
   if (stufe < 3 || referenzLaeuft) {
     return;
   }
+  if (nullImu >= 0) {
+    ereignisSenden("Zuerst warten bis Null setzen fertig ist");
+    return;
+  }
   referenzLaeuft = true;
   referenzZaehler = 0;
   referenzSumme = 0.0f;
@@ -314,6 +332,75 @@ uint8_t zustandBestimmen() {
   if (referenzLaeuft) return ZUSTAND_REFERENZ_LAEUFT;
   if (!referenzDa) return ZUSTAND_KEINE_REFERENZ;
   return ZUSTAND_BEREIT;
+}
+
+// ---------- 4b. NULL SETZEN (eine IMU nach der anderen) ----------
+//
+// Wozu? Eine IMU zeigt in Ruhe nie genau 0: Der Gyro hat einen kleinen Versatz (z. B. 2 Grad/s),
+// und die Neigung hängt davon ab, wie die IMU aufgeklebt ist. Beim Null setzen liegt die IMU
+// 1 Sekunde still. Der Mittelwert wird gemerkt und danach von jeder Messung abgezogen.
+
+// Startet das Null setzen für IMU i (0 = IMU 1, 1 = IMU 2).
+void nullpunktStarten(int i) {
+  if (i >= anzahlImus()) {
+    ereignisSenden("IMU 2 null setzen geht erst ab Stufe 2");
+    return;
+  }
+  if (nullImu >= 0 || referenzLaeuft) {
+    ereignisSenden("Es laeuft schon eine Messung - kurz warten");
+    return;
+  }
+  nullImu = i;
+  nullZaehler = 0;
+  nullSummeNeigung = 0.0f;
+  nullSummeGx = 0.0f;
+  nullSummeGy = 0.0f;
+  nullSummeGz = 0.0f;
+  char text[72];
+  snprintf(text, sizeof(text), "%s null setzen - 1 s still halten", IMU_NAME[i]);
+  ereignisSenden(text);
+}
+
+// Wird bei jeder Messung von IMU i aufgerufen, BEVOR der alte Nullpunkt abgezogen wird.
+// rohNeigung = Neigung ohne Nullpunkt. ok = hat die IMU geantwortet?
+void nullpunktWeiter(int i, bool ok, float rohNeigung) {
+  if (nullImu != i) {
+    return;                        // diese IMU wird gerade nicht genullt
+  }
+  if (!ok) {
+    nullImu = -1;
+    ereignisSenden("Null setzen abgebrochen - IMU antwortet nicht");
+    return;
+  }
+  nullSummeNeigung += rohNeigung;
+  nullSummeGx += imu[i].gx / GYRO_PRO_GRAD;
+  nullSummeGy += imu[i].gy / GYRO_PRO_GRAD;
+  nullSummeGz += imu[i].gz / GYRO_PRO_GRAD;
+  nullZaehler++;
+  if (nullZaehler < NULLPUNKT_ANZAHL) {
+    return;                        // noch nicht genug Messungen
+  }
+
+  // Fertig: Mittelwerte als neuen Nullpunkt übernehmen.
+  imu[i].neigungNull = nullSummeNeigung / NULLPUNKT_ANZAHL;
+  imu[i].gxNull = nullSummeGx / NULLPUNKT_ANZAHL;
+  imu[i].gyNull = nullSummeGy / NULLPUNKT_ANZAHL;
+  imu[i].gzNull = nullSummeGz / NULLPUNKT_ANZAHL;
+  nullImu = -1;
+
+  long zehntel = lroundf(imu[i].neigungNull * 10.0f);
+  long betrag = zehntel < 0 ? -zehntel : zehntel;
+  char text[72];
+  snprintf(text, sizeof(text), "%s genullt - Neigung war %s%ld.%ld Grad",
+           IMU_NAME[i], zehntel < 0 ? "-" : "", betrag / 10, betrag % 10);
+  ereignisSenden(text);
+
+  // Der Winkel hat sich dadurch verschoben: Eine alte Referenz passt nicht mehr.
+  if (referenzDa) {
+    referenzDa = false;
+    grenzwertZustand = GrenzwertZustand{};
+    ereignisSenden("Referenz geloescht - bitte neu setzen");
+  }
 }
 
 // ---------- 5. IMU (MPU6050 über I2C) ----------
@@ -376,6 +463,12 @@ void imuMessen(int i) {
     imuStarten(IMU_ADRESSE[i]);   // war weg: zuerst aufwecken (nach Wackelkontakt schläft sie)
   }
   bool ok = imuLesen(IMU_ADRESSE[i], imu[i]);
+
+  // Null setzen braucht die ROHE Neigung. Danach den Nullpunkt abziehen.
+  nullpunktWeiter(i, ok, imu[i].neigung);
+  if (ok) {
+    imu[i].neigung = imu[i].neigung - imu[i].neigungNull;
+  }
 
   if (ok != warOk) {
     char text[72];
@@ -495,7 +588,8 @@ void tasteLesen(uint32_t jetzt) {
   }
 }
 
-// Liest Zeichen vom PC: '1' bis '5' = Stufe wechseln, Enter = Referenz setzen.
+// Liest Zeichen vom PC: '1' bis '5' = Stufe wechseln, Enter = Referenz setzen,
+// 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen.
 void serialLesen() {
   int gelesen = 0;
   while (gelesen < SERIAL_MAX_PRO_LOOP && Serial.available() > 0) {
@@ -505,6 +599,10 @@ void serialLesen() {
       stufeWechseln(zeichen - '0');   // '3' - '0' = 3
     } else if (zeichen == '\n') {
       referenzStarten();
+    } else if (zeichen == 'a') {
+      nullpunktStarten(0);
+    } else if (zeichen == 'b') {
+      nullpunktStarten(1);
     }
     // alle anderen Zeichen (auch '\r') werden ignoriert
   }
@@ -539,6 +637,7 @@ long runden(float wert) {
 
 // Hängt die 8 Felder einer IMU an "zeile" an: ok, ax, ay, az (tausendstel g), gx, gy, gz (Grad/s),
 // neigung x10. Hat die IMU nicht geantwortet: ok = 0 und überall 0.
+// Vom Gyro wird der Nullpunkt abgezogen (die Neigung hat ihn schon in imuMessen abgezogen bekommen).
 void imuFelderAnhaengen(char *zeile, size_t groesse, const ImuDaten &d) {
   size_t laenge = strlen(zeile);
   if (!d.ok) {
@@ -547,7 +646,8 @@ void imuFelderAnhaengen(char *zeile, size_t groesse, const ImuDaten &d) {
   }
   snprintf(zeile + laenge, groesse - laenge, ",1,%ld,%ld,%ld,%ld,%ld,%ld,%ld",
            (long)d.ax * 1000 / ACC_PRO_G, (long)d.ay * 1000 / ACC_PRO_G, (long)d.az * 1000 / ACC_PRO_G,
-           runden(d.gx / GYRO_PRO_GRAD), runden(d.gy / GYRO_PRO_GRAD), runden(d.gz / GYRO_PRO_GRAD),
+           runden(d.gx / GYRO_PRO_GRAD - d.gxNull), runden(d.gy / GYRO_PRO_GRAD - d.gyNull),
+           runden(d.gz / GYRO_PRO_GRAD - d.gzNull),
            runden(d.neigung * 10.0f));
 }
 
