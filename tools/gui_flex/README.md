@@ -58,6 +58,18 @@ Die Anleitung steht in `tools/flex_stufen/README.md`.
 | Zustand «Sensor-Ausfall» | Flex-Sensor oder Kabel prüfen (ADC unter 100 = Kabel ab, über 3995 = Kurzschluss). |
 | Zustand «Motor-Ausfall» | Verkabelung zum DRV2605L prüfen (SDA, SCL, VIN, GND). |
 
+## Aufzeichnen (Messverlauf als Datei)
+
+1. **Testname** eintragen (Pflicht, z. B. «Ueberstrecken Sam»), wenn ihr wollt auch eine **Notiz**.
+2. **«● Aufzeichnung starten»** drücken. Daneben laufen Zeit und Anzahl Zeilen mit.
+3. Testen. Alle Messungen, Ereignisse vom Feather, Stufenwechsel und Knopfdrücke werden mitgeschrieben.
+4. **«■ Stoppen und speichern»** drücken. Beim ersten Mal den Ordner **`messungen/`** im Repo wählen.
+   Die Datei landet dann in `messungen/flex/`, z. B. `2026-11-27_15-10_stufe4_Ueberstrecken-Sam.csv`.
+5. Auf GitHub: Commit + Push.
+
+Nach 30 Minuten stoppt und speichert das GUI von selbst. Klappt das Speichern im Ordner nicht, wird die Datei heruntergeladen.
+Dateiformat, Spalten und Auswertung mit Excel oder Python: `messungen/README.md`.
+
 ## Technik (für Neugierige)
 
 Der Feather schickt Textzeilen mit 115200 Baud:

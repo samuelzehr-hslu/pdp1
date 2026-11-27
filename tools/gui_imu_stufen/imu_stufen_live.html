@@ -95,6 +95,20 @@
   .stufen .knoepfe { margin: 8px 0 0; }
   #checkliste { margin: 8px 0 0; padding-left: 0; list-style: none; }
   #checkliste li { margin: 4px 0; }
+  /* Aufzeichnung */
+  .aufzeichnung { align-items: center; }
+  .aufzeichnung input {
+    font: inherit;
+    padding: 8px 10px;
+    border: 1px solid var(--rand);
+    border-radius: 6px;
+    background: var(--karte);
+    color: var(--text);
+  }
+  #feldTestname { width: 16em; }
+  #feldNotiz { flex: 1; min-width: 12em; }
+  button.aufnahme { border-color: var(--warnung); color: var(--warnung); font-weight: 600; }
+  #aufzeichnungStatus { color: var(--warnung); font-variant-numeric: tabular-nums; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -104,6 +118,14 @@
 <div class="knoepfe">
   <button id="knopfVerbinden">Verbinden</button>
   <button id="knopfReferenz" disabled>Referenz setzen</button>
+</div>
+
+<!-- Aufzeichnung: speichert Messverlauf und Aktionen als CSV in messungen/imu/ -->
+<div class="knoepfe aufzeichnung">
+  <input id="feldTestname" type="text" maxlength="60" placeholder="Testname (z. B. IMU2 kippen)">
+  <input id="feldNotiz" type="text" maxlength="200" placeholder="Notiz (freiwillig)">
+  <button id="knopfAufzeichnung">● Aufzeichnung starten</button>
+  <span id="aufzeichnungStatus"></span>
 </div>
 
 <!-- Welche Stufe läuft auf dem Feather? (Stufe 1-5 = tools/imu_stufen, 6 = ein anderer Code) -->
@@ -371,19 +393,175 @@ function imuHinweis(nummer, imu) {
 }
 
 // Zerlegt ankommenden Text in Zeilen. Gibt den unfertigen Rest zurück.
+// Läuft eine Aufzeichnung, wird jede verstandene Zeile auch dort festgehalten.
 function textVerarbeiten(rest, neuerText) {
   let puffer = rest + neuerText;
   const zeilen = puffer.split("\n");
   puffer = zeilen.pop();                 // letzte Zeile ist evtl. noch nicht fertig
-  for (const zeile of zeilen) zeileVerarbeiten(zeile);
+  for (const zeile of zeilen) {
+    if (zeileVerarbeiten(zeile)) aufzeichnungZeileMerken(zeile, Date.now());
+  }
   if (puffer.length > MAX_ZEILENLAENGE) puffer = ""; // Unsinn ohne Zeilenende verwerfen
   return puffer;
+}
+
+// ---------- Aufzeichnung: Messverlauf und Aktionen als CSV-Datei speichern ----------
+// Die Datei kommt nach messungen/imu/ im Repo (Anleitung: messungen/README.md).
+// Dieser Teil ist im IMU- und im Flex-GUI gleich. Anders sind nur die vier Zeilen hier direkt unten:
+// Unterordner, Spalten und welche Werte eine Datenzeile hat (aufzeichnungDatenWerte).
+const AUFZEICHNUNG_KONZEPT = "imu";            // Unterordner in messungen/
+const AUFZEICHNUNG_KOPF = ["pc_ms", "feather_ms", "stufe",
+  "imu1_ok", "imu1_ax_g", "imu1_ay_g", "imu1_az_g", "imu1_gx_dps", "imu1_gy_dps", "imu1_gz_dps", "imu1_neigung_grad",
+  "imu2_ok", "imu2_ax_g", "imu2_ay_g", "imu2_az_g", "imu2_gx_dps", "imu2_gy_dps", "imu2_gz_dps", "imu2_neigung_grad",
+  "winkel_grad", "abweichung_grad", "zu_weit", "zustand", "ereignis"];
+
+// Werte einer Datenzeile (ohne pc_ms, stufe und ereignis), in der Reihenfolge von AUFZEICHNUNG_KOPF.
+// Antwortet eine IMU nicht, bleiben ihre Messwerte leer (nur ok = 0).
+function aufzeichnungDatenWerte() {
+  const letzter = daten.punkte[daten.punkte.length - 1];
+  const werte = [letzter ? letzter.zeitMs : ""];
+  for (const imu of daten.imu) {
+    werte.push(imu.ok ? 1 : 0);
+    for (const feld of ["ax", "ay", "az", "gx", "gy", "gz", "neigung"]) {
+      werte.push(imu.ok ? imu[feld] : "");
+    }
+  }
+  werte.push(daten.winkel, daten.abweichung, daten.zuWeit, daten.zustand);
+  return werte;
+}
+
+const AUFZEICHNUNG_MAX_MS = 30 * 60 * 1000;    // höchstens 30 Minuten, dann automatisch stoppen
+const AUFZEICHNUNG_MAX_ZEILEN = 100000;        // Sicherheit: nie mehr Zeilen im Speicher (50/s x 30 min = 90 000)
+const TESTNAME_MAX_ZEICHEN = 40;
+
+const aufzeichnung = {
+  laeuft: false,        // wird gerade aufgezeichnet?
+  startMs: 0,           // Date.now() beim Start
+  startDatum: null,     // Datum und Uhrzeit beim Start (für den Dateinamen)
+  startStufe: null,     // Stufe der ersten Messzeile (für den Dateinamen), null = noch keine Messung
+  testname: "",         // schon dateinamen-sicher gemacht
+  zeilen: [],           // fertige CSV-Zeilen (Text)
+  voll: false,          // wegen der 30-Minuten-Grenze gestoppt?
+  gespeichert: true     // ist die letzte Aufzeichnung gespeichert? (true = nichts zu tun)
+};
+
+// Macht aus dem Testnamen etwas, das in einem Dateinamen erlaubt ist.
+// Beispiel: "Überstrecken Sam / links" -> "Ueberstrecken-Sam-links". Leer = "" (dann darf man nicht starten).
+function testnameSicher(text) {
+  let t = String(text === undefined || text === null ? "" : text).trim();
+  t = t.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue")
+       .replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue").replace(/ß/g, "ss");
+  t = t.replace(/\s+/g, "-");              // Leerzeichen -> Bindestrich
+  t = t.replace(/[^A-Za-z0-9_-]/g, "-");   // alles andere (auch / \ : * ? " < > |) -> Bindestrich
+  t = t.replace(/-+/g, "-");               // mehrere Bindestriche -> einer
+  t = t.replace(/^[-_]+|[-_]+$/g, "");     // keine Striche am Anfang und am Ende
+  return t.slice(0, TESTNAME_MAX_ZEICHEN).replace(/[-_]+$/, "");
+}
+
+// Zahl mit führender Null, z. B. 7 -> "07".
+function zweiStellen(zahl) {
+  return (zahl < 10 ? "0" : "") + zahl;
+}
+
+// Dateiname, z. B. "2026-11-27_14-55_stufe2_IMU2-kippen.csv". datum ist ein Date-Objekt.
+// stufe = Stufe der ersten Messzeile (null = Aufzeichnung ohne Messung).
+function dateiName(datum, stufe, testname) {
+  const tag = datum.getFullYear() + "-" + zweiStellen(datum.getMonth() + 1) + "-" + zweiStellen(datum.getDate());
+  const zeit = zweiStellen(datum.getHours()) + "-" + zweiStellen(datum.getMinutes());
+  const stufeTeil = stufe === null || stufe === undefined ? "ohne-stufe" : "stufe" + stufe;
+  return tag + "_" + zeit + "_" + stufeTeil + "_" + testnameSicher(testname) + ".csv";
+}
+
+// Ein Feld für die CSV-Datei. ";" und Zeilenumbrüche würden die Datei zerstören, darum ersetzen.
+function csvFeld(wert) {
+  if (wert === null || wert === undefined) return "";
+  return String(wert).replace(/[;\r\n]+/g, " ");
+}
+
+// Hängt eine Zeile an (Liste von Werten, wie AUFZEICHNUNG_KOPF). Prüft auch die Grenzen.
+function aufzeichnungZeileAnhaengen(werte, jetztMs) {
+  if (!aufzeichnung.laeuft) return;
+  aufzeichnungZeitPruefen(jetztMs);
+  if (!aufzeichnung.laeuft) return;
+  aufzeichnung.zeilen.push(werte.map(csvFeld).join(";"));
+  if (aufzeichnung.zeilen.length >= AUFZEICHNUNG_MAX_ZEILEN) {
+    aufzeichnung.laeuft = false;
+    aufzeichnung.voll = true;
+  }
+}
+
+// Sind die 30 Minuten um? Dann stoppen (das GUI speichert danach automatisch).
+function aufzeichnungZeitPruefen(jetztMs) {
+  if (aufzeichnung.laeuft && jetztMs - aufzeichnung.startMs >= AUFZEICHNUNG_MAX_MS) {
+    aufzeichnung.laeuft = false;
+    aufzeichnung.voll = true;
+  }
+}
+
+// Eine Aktion festhalten (Ereignis, Stufenwechsel, Knopf im GUI): nur pc_ms, stufe und ereignis.
+function aufzeichnungAktion(text, jetztMs) {
+  const werte = new Array(AUFZEICHNUNG_KOPF.length).fill("");
+  werte[0] = jetztMs - aufzeichnung.startMs;
+  werte[2] = aktuelleStufe();
+  werte[werte.length - 1] = text;
+  aufzeichnungZeileAnhaengen(werte, jetztMs);
+}
+
+// Eine Datenzeile festhalten: Momentaufnahme der Werte, die zeileVerarbeiten gerade gelesen hat.
+function aufzeichnungDaten(jetztMs) {
+  if (aufzeichnung.startStufe === null) aufzeichnung.startStufe = aktuelleStufe();
+  const werte = [jetztMs - aufzeichnung.startMs, ...aufzeichnungDatenWerte()];
+  werte.splice(2, 0, aktuelleStufe());   // stufe an die 3. Stelle (nach feather_ms)
+  werte.push("");                        // ereignis leer
+  aufzeichnungZeileAnhaengen(werte, jetztMs);
+}
+
+// Wird für jede verstandene Zeile vom Feather aufgerufen (aus textVerarbeiten).
+function aufzeichnungZeileMerken(zeile, jetztMs) {
+  if (!aufzeichnung.laeuft) return;
+  if (zeile.startsWith("D,")) aufzeichnungDaten(jetztMs);
+  else if (zeile.startsWith("E,")) aufzeichnungAktion("Feather: " + daten.ereignis, jetztMs);
+  else if (zeile.startsWith("S,")) aufzeichnungAktion("Feather meldet Stufe " + daten.stufe, jetztMs);
+  // G-Zeilen (Einstellungen) werden nicht aufgezeichnet
+}
+
+// Startet eine neue Aufzeichnung. false = kein gültiger Testname, es läuft nichts.
+function aufzeichnungStarten(testname, notiz, jetztMs, datum) {
+  const sicher = testnameSicher(testname);
+  if (sicher === "") return false;
+  aufzeichnung.laeuft = true;
+  aufzeichnung.startMs = jetztMs;
+  aufzeichnung.startDatum = datum;
+  aufzeichnung.startStufe = null;     // kommt mit der ersten Messzeile (vorher ist die Stufe evtl. unbekannt)
+  aufzeichnung.testname = sicher;
+  aufzeichnung.zeilen = [];
+  aufzeichnung.voll = false;
+  aufzeichnung.gespeichert = false;
+  aufzeichnungAktion("Testname: " + String(testname).trim(), jetztMs);
+  const notizText = String(notiz === undefined || notiz === null ? "" : notiz).trim();
+  if (notizText !== "") aufzeichnungAktion("Notiz: " + notizText, jetztMs);
+  return true;
+}
+
+// Stoppt die Aufzeichnung (die Zeilen bleiben, bis eine neue startet).
+function aufzeichnungStoppen(jetztMs) {
+  if (!aufzeichnung.laeuft) return;
+  aufzeichnungAktion("Aufzeichnung gestoppt", jetztMs);
+  aufzeichnung.laeuft = false;
+}
+
+// Ganzer Inhalt der CSV-Datei. "﻿" am Anfang sagt Excel: Die Datei ist UTF-8 (Umlaute richtig).
+function csvText() {
+  return "﻿" + AUFZEICHNUNG_KOPF.join(";") + "\n" + aufzeichnung.zeilen.join("\n") + "\n";
 }
 
 // Für Tests auf dem PC (node). Im Browser passiert hier nichts.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { zeileVerarbeiten, textVerarbeiten, datenrate, aktuelleStufe, stufeText,
-                     imuHinweis, betrag, daten, ZUSTANDSTEXTE, STUFEN_NAMEN };
+                     imuHinweis, betrag, daten, ZUSTANDSTEXTE, STUFEN_NAMEN,
+                     aufzeichnung, aufzeichnungStarten, aufzeichnungStoppen, aufzeichnungAktion,
+                     aufzeichnungZeitPruefen, csvText, testnameSicher, dateiName,
+                     AUFZEICHNUNG_KOPF, AUFZEICHNUNG_MAX_MS, AUFZEICHNUNG_MAX_ZEILEN };
 }
 
 // ---------- Ab hier nur im Browser ----------
@@ -489,14 +667,151 @@ if (typeof document !== "undefined") {
 
   // Knopf «Referenz setzen»: schickt genau ein Enter ("\n").
   function referenzSetzen() {
+    aufzeichnungAktion("GUI: Referenz setzen gedrückt", Date.now());
     senden("\n", "Referenz wird gemessen: Arm 1 s gestreckt und ruhig halten.");
   }
 
   // Knopf «Stufe 1» bis «Stufe 5»: schickt die Ziffer.
   // Die Anzeige oben wechselt erst, wenn der Feather mit "S,<stufe>" antwortet.
   function stufeWaehlen(nummer) {
+    aufzeichnungAktion("GUI: Stufe " + nummer + " angefragt", Date.now());
     senden(String(nummer), "Stufe " + nummer + " angefragt …");
   }
+
+  // ---------- Aufzeichnung: Knopf und Speichern (gleich im IMU- und im Flex-GUI) ----------
+  const knopfAufzeichnung = document.getElementById("knopfAufzeichnung");
+  const feldTestname = document.getElementById("feldTestname");
+  const feldNotiz = document.getElementById("feldNotiz");
+  let messungenOrdner = null;   // der gewählte Ordner messungen/ (gilt, bis die Seite neu geladen wird)
+  let speichertGerade = false;
+
+  // Knopf «Aufzeichnung starten» bzw. «Stoppen und speichern».
+  function aufzeichnungKnopfGedrueckt() {
+    if (aufzeichnung.laeuft) {
+      aufzeichnungStoppen(Date.now());
+      aufzeichnungSpeichern();
+      return;
+    }
+    if (!aufzeichnung.gespeichert && aufzeichnung.zeilen.length > 0 &&
+        !window.confirm("Die letzte Aufzeichnung ist noch nicht gespeichert. Trotzdem neu starten?")) {
+      return;
+    }
+    if (!aufzeichnungStarten(feldTestname.value, feldNotiz.value, Date.now(), new Date())) {
+      meldungZeigen("Bitte zuerst einen Testnamen eingeben (z. B. «IMU2 kippen»).");
+      feldTestname.focus();
+      return;
+    }
+    meldungZeigen("Aufzeichnung läuft. Zum Beenden «Stoppen und speichern» drücken.");
+  }
+
+  // Holt den Unterordner (messungen/imu bzw. messungen/flex). null = geht nicht (dann Download).
+  async function zielOrdnerHolen() {
+    if (typeof window.showDirectoryPicker !== "function") return null;   // Browser kann das nicht
+    if (messungenOrdner === null) {
+      let gewaehlt;
+      try {
+        gewaehlt = await window.showDirectoryPicker({ id: "messungen", mode: "readwrite" });
+      } catch (fehler) {
+        return null;                                                      // abgebrochen
+      }
+      if (gewaehlt.name !== "messungen" && gewaehlt.name !== AUFZEICHNUNG_KONZEPT &&
+          !window.confirm("Der Ordner heisst «" + gewaehlt.name + "» und nicht «messungen». Trotzdem hier speichern?")) {
+        return null;
+      }
+      messungenOrdner = gewaehlt;
+    }
+    // Wurde direkt der Unterordner gewählt, dort speichern. Sonst den Unterordner nehmen (oder anlegen).
+    if (messungenOrdner.name === AUFZEICHNUNG_KONZEPT) return messungenOrdner;
+    return await messungenOrdner.getDirectoryHandle(AUFZEICHNUNG_KONZEPT, { create: true });
+  }
+
+  // Gibt es die Datei schon, wird _2, _3 ... angehängt. So wird nie etwas überschrieben.
+  async function freierName(ordner, name) {
+    for (let nummer = 1; nummer < 1000; nummer++) {
+      const versuch = nummer === 1 ? name : name.replace(/\.csv$/, "_" + nummer + ".csv");
+      try {
+        await ordner.getFileHandle(versuch);   // klappt = Datei gibt es schon
+      } catch (fehler) {
+        return versuch;                        // Fehler = Datei gibt es nicht = Name ist frei
+      }
+    }
+    return name.replace(/\.csv$/, "_" + Date.now() + ".csv");
+  }
+
+  // Notweg: Datei in den Downloads-Ordner. Mit imu_ / flex_ vorne, weil es dort keinen Unterordner gibt.
+  function herunterladen(name, text) {
+    const datei = new Blob([text], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(datei);
+    link.download = AUFZEICHNUNG_KONZEPT + "_" + name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(link.href); }, 10000);
+    aufzeichnung.gespeichert = true;
+    meldungZeigen("Heruntergeladen: " + link.download + ". Bitte nach messungen/" + AUFZEICHNUNG_KONZEPT +
+                  "/ verschieben und ohne «" + AUFZEICHNUNG_KONZEPT + "_» vorne umbenennen.");
+  }
+
+  // Speichert die Aufzeichnung in messungen/<imu|flex>/. Klappt das nicht, wird sie heruntergeladen.
+  async function aufzeichnungSpeichern() {
+    if (speichertGerade || aufzeichnung.gespeichert) return;
+    speichertGerade = true;
+    const text = csvText();
+    const name = dateiName(aufzeichnung.startDatum, aufzeichnung.startStufe, aufzeichnung.testname);
+    let ordner = null;
+    try {
+      ordner = await zielOrdnerHolen();
+      if (ordner !== null) {
+        const frei = await freierName(ordner, name);
+        const datei = await ordner.getFileHandle(frei, { create: true });
+        const dateiSchreiber = await datei.createWritable();
+        await dateiSchreiber.write(text);
+        await dateiSchreiber.close();
+        aufzeichnung.gespeichert = true;
+        meldungZeigen("Gespeichert: messungen/" + AUFZEICHNUNG_KONZEPT + "/" + frei +
+                      " (" + aufzeichnung.zeilen.length + " Zeilen). Für GitHub: Commit + Push.");
+      }
+    } catch (fehler) {
+      ordner = null;
+      meldungZeigen("Speichern im Ordner hat nicht geklappt: " + fehler.message);
+    }
+    if (ordner === null) herunterladen(name, text);
+    speichertGerade = false;
+  }
+
+  // Knopf, Felder und Status auffrischen (aus anzeigeAuffrischen). Stoppt und speichert nach 30 min.
+  function aufzeichnungAuffrischen() {
+    const jetzt = Date.now();
+    aufzeichnungZeitPruefen(jetzt);
+    const laeuft = aufzeichnung.laeuft;
+    knopfAufzeichnung.textContent = laeuft ? "■ Stoppen und speichern" : "● Aufzeichnung starten";
+    knopfAufzeichnung.className = laeuft ? "aufnahme" : "";
+    feldTestname.disabled = laeuft;
+    feldNotiz.disabled = laeuft;
+    let status = "";
+    if (laeuft) {
+      const sekunden = Math.floor((jetzt - aufzeichnung.startMs) / 1000);
+      status = "Aufzeichnung läuft: " + zweiStellen(Math.floor(sekunden / 60)) + ":" + zweiStellen(sekunden % 60) +
+               " · " + aufzeichnung.zeilen.length + " Zeilen";
+    } else if (speichertGerade) {
+      status = "Speichere …";
+    }
+    document.getElementById("aufzeichnungStatus").textContent = status;
+    if (aufzeichnung.voll && !aufzeichnung.gespeichert && !speichertGerade) {
+      meldungZeigen("30 Minuten erreicht: Aufzeichnung gestoppt, wird gespeichert.");
+      aufzeichnungSpeichern();
+    }
+  }
+
+  knopfAufzeichnung.addEventListener("click", aufzeichnungKnopfGedrueckt);
+  // Warnung beim Schliessen der Seite, wenn noch etwas nicht gespeichert ist.
+  window.addEventListener("beforeunload", function (ereignis) {
+    if (!aufzeichnung.gespeichert && aufzeichnung.zeilen.length > 0) {
+      ereignis.preventDefault();
+      ereignis.returnValue = "";
+    }
+  });
 
   knopfVerbinden.addEventListener("click", verbinden);
   knopfReferenz.addEventListener("click", referenzSetzen);
@@ -687,6 +1002,7 @@ if (typeof document !== "undefined") {
 
   // Anzeige auffrischen (etwa 20 Mal pro Sekunde).
   function anzeigeAuffrischen() {
+    aufzeichnungAuffrischen();
     stufenAuffrischen();
     imuKarteAuffrischen(0);
     imuKarteAuffrischen(1);

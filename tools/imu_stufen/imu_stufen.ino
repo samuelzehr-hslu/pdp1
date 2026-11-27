@@ -6,7 +6,8 @@
 //   Stufe 3  Grenzwert   : + Winkel, Referenz setzen, Abweichung in Grad, Grenzwert mit Hysterese
 //   Stufe 4  Taste + LED : + Taste D5 setzt die Referenz, rote LED auf dem Feather = "zu weit"
 //   Stufe 5  Motor       : + DRV2605L, Motor vibriert bei "zu weit"
-//   Stufe 6  Komplett    : gibt es für den Feather noch nicht (jointsense/jointsense.ino ist für den Uno)
+//   (Einen kompletten IMU-Code für den Feather gibt es noch nicht. jointsense/jointsense.ino ist für den Uno.
+//    Im GUI heisst "Stufe 6" nur: auf dem Feather läuft ein anderer Sketch.)
 //
 // Nur EINMAL hochladen. Die Stufe wechselt man im GUI (tools/gui_imu_stufen/imu_stufen_live.html)
 // oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 5.
@@ -111,6 +112,7 @@ float abweichung = 0.0f;           // Abweichung von der Referenz (ab Stufe 3)
 
 bool motorOk = false;              // hat der DRV2605L geantwortet? (nur Stufe 5)
 bool motorAn = false;              // was wir dem Motor zuletzt befohlen haben
+bool motorFehlerGemeldet = false;  // wurde ein Schreibfehler zum Motor schon gemeldet?
 
 bool tasteStabil = false;          // entprellter Zustand der Taste (true = gedrückt)
 bool tasteLetzterWert = false;     // roher Wert beim letzten Lesen
@@ -187,12 +189,13 @@ void stufeWechseln(int neueStufe) {
     return;
   }
 
-  // Aufräumen: Motor aus, LED aus, Alarm zurücksetzen
-  if (motorOk) {
-    drvRegisterSchreiben(DRV_REG_RTP, 0);
-    drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_STANDBY);
-  }
+  // Aufräumen: Motor aus, LED aus, Alarm zurücksetzen.
+  // Den Motor IMMER ausschalten (auch wenn motorOk false ist), damit er nach einem
+  // I2C-Fehler nicht weiter vibriert. Klappt es nicht, ist der Chip eh nicht erreichbar.
+  drvRegisterSchreiben(DRV_REG_RTP, 0);
+  drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_STANDBY);
   motorOk = false;
+  motorFehlerGemeldet = false;
   motorAn = false;
   digitalWrite(PIN_STATUS_LED, LOW);
   grenzwertZustand = GrenzwertZustand{};
@@ -462,11 +465,13 @@ void motorSetzen(bool an) {
   }
   if (drvRegisterSchreiben(DRV_REG_RTP, an ? MOTOR_STAERKE : 0)) {
     motorAn = an;
-  } else {
-    // Einmal melden, dann Ruhe. Neu versuchen: im GUI nochmals "Stufe 5" drücken.
-    motorOk = false;
-    motorAn = false;
-    ereignisSenden("DRV2605L antwortet nicht mehr - Stufe 5 neu waehlen");
+    motorFehlerGemeldet = false;
+  } else if (!motorFehlerGemeldet) {
+    // Nicht aufgeben: motorAn bleibt beim alten Wert, darum versucht es der nächste
+    // Messzyklus (20 ms später) nochmals. So geht der Motor nach einem Wackler sicher aus.
+    // Gemeldet wird aber nur EINMAL.
+    ereignisSenden("DRV2605L antwortet nicht - versuche weiter - Kabel pruefen");
+    motorFehlerGemeldet = true;
   }
 }
 

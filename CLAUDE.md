@@ -12,6 +12,7 @@ JointSense: tragbares Assistenzsystem, das die Überstreckung des Ellbogens erke
 - **Nicht committen oder pushen**, ausser das Team fordert es ausdrücklich auf.
 - **Nie aufs Board hochladen und den seriellen Port nicht belegen, ohne vorher zu fragen.** Das Board ist ein physisches Gerät, andere Teammitglieder testen damit.
 - Messdaten, Logs und Experimente gehören in `scratch/` (gitignored), nicht ins Repo.
+  **Ausnahme:** Aufzeichnungen aus den Stufen-GUIs (Knopf «Aufzeichnung starten») gehören nach `messungen/imu/` bzw. `messungen/flex/` und kommen auf GitHub (Anleitung: `messungen/README.md`).
 - Persönliche Einstellungen (COM-Port, Pfad zu `arduino-cli`, Board Uno oder Nano) stehen in `CLAUDE.local.md` (nicht eingecheckt).
 
 ## Arbeitsweise mit Agenten (Pflicht)
@@ -112,6 +113,8 @@ Dokumentation und Tests liegen in `docs/`:
 | `docs/tech-stack.md` | Werkzeuge und Bibliotheken mit fester Version |
 | `docs/bedrohungen.md` | Bedrohungsliste (Cybersecurity und Ausfälle) |
 | `docs/offene-hinweise.md` | Hinweise aus Testberichten, die noch niemand erledigt hat |
+
+Aufzeichnungen aus den Stufen-GUIs liegen nicht in `docs/`, sondern in `messungen/imu/` und `messungen/flex/` (CSV, Format in `messungen/README.md`).
 
 ## Kompilieren und Hochladen
 

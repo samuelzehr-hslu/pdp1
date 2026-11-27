@@ -31,6 +31,18 @@ Für den alten Uno-Code (`jointsense/jointsense.ino`) gibt es das GUI `tools/gui
 | Zu weit / LED / Motor | Alarm (LED = rote LED auf dem Feather). Im Stufen-Test sind diese drei immer gleich (LED ab Stufe 4, Motor ab Stufe 5) |
 | Diagramm | Stufe 1–2: Neigung der IMUs (blau = Oberarm, orange = Unterarm). Ab Stufe 3: Abweichung mit Grenzwert-Linie |
 
+## Aufzeichnen (Messverlauf als Datei)
+
+1. **Testname** eintragen (Pflicht, z. B. «IMU2 kippen»), wenn ihr wollt auch eine **Notiz**.
+2. **«● Aufzeichnung starten»** drücken. Daneben laufen Zeit und Anzahl Zeilen mit.
+3. Testen. Alle Messungen, Ereignisse vom Feather, Stufenwechsel und Knopfdrücke werden mitgeschrieben.
+4. **«■ Stoppen und speichern»** drücken. Beim ersten Mal den Ordner **`messungen/`** im Repo wählen.
+   Die Datei landet dann in `messungen/imu/`, z. B. `2026-11-27_14-55_stufe2_IMU2-kippen.csv`.
+5. Auf GitHub: Commit + Push.
+
+Nach 30 Minuten stoppt und speichert das GUI von selbst. Klappt das Speichern im Ordner nicht, wird die Datei heruntergeladen.
+Dateiformat, Spalten und Auswertung mit Excel oder Python: `messungen/README.md`.
+
 ## Technik (für Neugierige)
 
 Der Feather schickt Textzeilen mit 115200 Baud:

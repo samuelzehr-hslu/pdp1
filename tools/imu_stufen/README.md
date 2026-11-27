@@ -11,7 +11,7 @@ gleiches Board (Adafruit Feather RP2040), gleiche Taste, LED und gleicher Motor-
 | 3 Grenzwert | Winkel = Neigung Unterarm − Neigung Oberarm, Referenz setzen, Grenzwert 3° mit Hysterese 2° | Wird «Zu weit» beim Überstrecken rot? Ist die Abweichung beim Überstrecken **positiv**? |
 | 4 Taste + LED | Taste D5 setzt die Referenz, **rote LED auf dem Feather** leuchtet bei «zu weit» | Reagiert die Taste? Leuchtet die LED zur gleichen Zeit wie «Zu weit» im GUI? |
 | 5 Motor | DRV2605L, Motor vibriert bei «zu weit» | Wird der DRV2605L gefunden? Vibriert der Motor? Hört er wieder auf? |
-| 6 Komplett | gibt es für den Feather **noch nicht**. `jointsense/jointsense.ino` ist für den Uno geschrieben | – |
+| (6) | Im GUI heisst «Stufe 6 – anderer Code»: Auf dem Feather läuft ein anderer Sketch. Einen kompletten IMU-Code für den Feather gibt es **noch nicht** (`jointsense/jointsense.ino` ist für den Uno). | – |
 
 ## Verdrahtung
 
