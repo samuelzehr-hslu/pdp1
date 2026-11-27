@@ -60,6 +60,8 @@ const uint32_t TASTE_ENTPRELL_MS = 30;      // Taste muss 30 ms ruhig sein
 const uint32_t I2C_ZEITLIMIT_MS = 10;       // höchstens 10 ms pro I2C-Befehl
 const int SERIAL_MAX_PRO_LOOP = 64;         // höchstens so viele Zeichen pro loop() lesen
 const int LETZTE_STUFE = 5;
+const uint32_t IMU_ANLAUF_MS = 150;         // so lange nach dem Einschalten warten, bis die IMU bereit ist
+                                            // (Datenblatt MPU6050: bis 100 ms, plus Reserve)
 
 static_assert(MOTOR_STAERKE <= 127, "MOTOR_STAERKE muss 0 bis 127 sein");
 
@@ -73,6 +75,7 @@ const uint8_t ZUSTAND_IMU_FEHLER = 3;   // eine IMU, die in dieser Stufe gebrauc
 const uint8_t MPU_REG_GYRO_CONFIG = 0x1B;  // Messbereich Gyro
 const uint8_t MPU_REG_DATEN = 0x3B;        // hier beginnen die 14 Messwert-Bytes
 const uint8_t MPU_REG_POWER = 0x6B;        // 0 = aufwachen
+const uint8_t MPU_BIT_SCHLAF = 0x40;       // Bit 6 im Register 0x6B: 1 = IMU schläft
 const uint8_t MPU_REG_WHO_AM_I = 0x75;     // "Wer bin ich?": sagt, welcher Chip es ist
 const uint8_t MPU_GYRO_500 = 0x08;         // Gyro +-500 Grad/s (gleich wie jointsense.ino)
 const long ACC_PRO_G = 16384;              // Rohwerte pro g bei +-2 g (Standard)
@@ -94,7 +97,10 @@ int stufe = 1;                     // welche Stufe gerade läuft (1 bis 5)
 
 // Messwerte einer IMU
 struct ImuDaten {
-  bool ok = false;                 // hat die IMU bei der letzten Messung geantwortet?
+  bool ok = false;                 // hat die IMU geantwortet UND war wach? (nur dann gelten die Werte)
+  bool antwortet = false;          // hat die IMU auf I2C geantwortet? (auch wenn sie schlief)
+  unsigned long schlafZaehler = 0; // wie oft sie schon schlafend gefunden und geweckt wurde
+  bool schliefVorher = false;      // schlief sie schon bei der letzten Messung?
   int16_t ax = 0, ay = 0, az = 0;  // Beschleunigung, Rohwerte
   int16_t gx = 0, gy = 0, gz = 0;  // Drehgeschwindigkeit (Gyro), Rohwerte
   float neigung = 0.0f;            // Neigung in Grad (schon mit Nullpunkt verrechnet)
@@ -152,7 +158,11 @@ void setup() {
 
   Serial.begin(SERIAL_BAUD);   // nicht auf den PC warten
 
-  stufeWechseln(1);            // sucht IMU 1 (die Meldungen sieht nur, wer schon verbunden ist)
+  // Die IMU braucht nach dem Einschalten etwas Zeit. Wird sie zu früh geweckt,
+  // geht der Befehl verloren und sie schläft weiter.
+  delay(IMU_ANLAUF_MS);
+
+  stufeWechseln(1);           // sucht IMU 1 (die Meldungen sieht nur, wer schon verbunden ist)
   letzteMessungMs = millis();
 }
 
@@ -227,6 +237,8 @@ void stufeWechseln(int neueStufe) {
   // Die IMUs dieser Stufe suchen, aufwecken und melden, welcher Chip es ist.
   imu[0].ok = false;
   imu[1].ok = false;
+  imu[0].antwortet = false;
+  imu[1].antwortet = false;
   for (int i = 0; i < anzahlImus(); i++) {
     imuSuchen(i);
   }
@@ -454,15 +466,50 @@ void imuSuchen(int i) {
   }
   ereignisSenden(text);
   imu[i].ok = gefunden;
+  imu[i].antwortet = gefunden;
+}
+
+// Schläft die IMU? Sie antwortet dann zwar auf I2C, misst aber nicht.
+// Zwei Hinweise:
+//   1. Alle 6 Werte sind genau 0. Das geht in echt nicht (die Schwerkraft ist immer da).
+//      So sieht es aus, wenn die IMU neu gestartet ist (z. B. nach einem Wackler am Strom).
+//   2. Im Register 0x6B ist das Schlaf-Bit gesetzt.
+bool imuSchlaeft(uint8_t adresse, const ImuDaten &daten) {
+  if (daten.ax == 0 && daten.ay == 0 && daten.az == 0 &&
+      daten.gx == 0 && daten.gy == 0 && daten.gz == 0) {
+    return true;
+  }
+  uint8_t power = 0;
+  if (registerLesen(adresse, MPU_REG_POWER, power) && (power & MPU_BIT_SCHLAF) != 0) {
+    return true;
+  }
+  return false;
 }
 
 // Misst IMU i. Ändert sich "antwortet / antwortet nicht", kommt EINE Meldung.
+// Schläft die IMU, wird sie geweckt und es kommt jedes Mal eine Meldung mit Zähler.
 void imuMessen(int i) {
-  bool warOk = imu[i].ok;
-  if (!warOk) {
-    imuStarten(IMU_ADRESSE[i]);   // war weg: zuerst aufwecken (nach Wackelkontakt schläft sie)
+  if (!imu[i].ok) {
+    imuStarten(IMU_ADRESSE[i]);   // war weg oder schlief: zuerst aufwecken
   }
-  bool ok = imuLesen(IMU_ADRESSE[i], imu[i]);
+  bool antwortet = imuLesen(IMU_ADRESSE[i], imu[i]);
+
+  // Antwortet sie, schläft aber? Dann aufwecken. Diese Messung ist ungültig.
+  bool schlief = antwortet && imuSchlaeft(IMU_ADRESSE[i], imu[i]);
+  if (schlief) {
+    imuStarten(IMU_ADRESSE[i]);
+  }
+  // Melden nur beim ERSTEN Mal: Nach dem Wecken dauert es ein paar Millisekunden,
+  // bis neue Werte kommen. Das soll nicht als zweites Einschlafen zählen.
+  if (schlief && !imu[i].schliefVorher) {
+    imu[i].schlafZaehler++;
+    char text[80];
+    snprintf(text, sizeof(text), "%s war im Schlafmodus - aufgeweckt (%lu. Mal)",
+             IMU_NAME[i], (unsigned long)imu[i].schlafZaehler);
+    ereignisSenden(text);
+  }
+  imu[i].schliefVorher = schlief;
+  bool ok = antwortet && !schlief;   // nur dann sind die Werte brauchbar
 
   // Null setzen braucht die ROHE Neigung. Danach den Nullpunkt abziehen.
   nullpunktWeiter(i, ok, imu[i].neigung);
@@ -470,12 +517,13 @@ void imuMessen(int i) {
     imu[i].neigung = imu[i].neigung - imu[i].neigungNull;
   }
 
-  if (ok != warOk) {
+  if (antwortet != imu[i].antwortet) {
     char text[72];
     snprintf(text, sizeof(text), "%s %s", IMU_NAME[i],
-             ok ? "antwortet wieder" : "antwortet nicht mehr - Kabel pruefen");
+             antwortet ? "antwortet wieder" : "antwortet nicht mehr - Kabel pruefen");
     ereignisSenden(text);
   }
+  imu[i].antwortet = antwortet;
   imu[i].ok = ok;
 }
 

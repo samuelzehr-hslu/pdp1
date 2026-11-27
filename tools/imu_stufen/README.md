@@ -64,7 +64,7 @@ Absichtlich **einfacher**, damit nichts stört:
 | Beide IMUs fehlen | Gemeinsame Kabel prüfen: SDA, SCL, 3V3, GND. |
 | WHO_AM_I ist nicht `0x68` | Kein MPU6050. `0x70` = MPU6500, `0x71` = MPU9250. Wert dem Team melden (offener Punkt «IMU-Typ»). |
 | Betrag nicht etwa 1.00 g, obwohl die IMU still liegt | Anderer IMU-Typ oder anderer Messbereich. Dem Team melden. |
-| IMU liefert nur 0 | IMU schläft. Stufe nochmals drücken (weckt sie auf). |
+| IMU liefert nur 0 | IMU schläft. Der Code erkennt das selbst und weckt sie (Ereignis «… war im Schlafmodus - aufgeweckt (n. Mal)»). Kommt das oft: Wackelkontakt an VCC/GND, die IMU startet dabei neu. Kabel prüfen. |
 | Beim Kippen von IMU 2 bewegt sich die blaue Linie | IMUs vertauscht: AD0-Kabel tauschen oder die IMUs umstecken. |
 | Stufe 3: Abweichung wird beim Überstrecken **negativ** | Vorzeichen in `abweichungGrad()` in `stufen_logik.h` umdrehen (oder IMU andersherum montieren). |
 | Stufe 5: «DRV2605L nicht gefunden» | SDA, SCL, VIN, GND zum DRV2605L prüfen, dann nochmals **«Stufe 5»** drücken (sucht neu). |
