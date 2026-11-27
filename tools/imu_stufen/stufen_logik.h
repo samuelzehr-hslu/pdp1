@@ -32,10 +32,16 @@ inline float ellbogenWinkel(float neigungOberarm, float neigungUnterarm) {
   return neigungUnterarm - neigungOberarm;
 }
 
-// Abweichung von der Referenz in Grad. Positiv soll heissen: Richtung Überstreckung.
+// Richtung der Überstreckung. Hängt davon ab, wie die IMUs am Arm montiert sind.
+//    1.0 = beim Überstrecken wird der Winkel GRÖSSER
+//   -1.0 = beim Überstrecken wird der Winkel KLEINER
+// Test: Referenz setzen, dann Arm beugen. Geht dabei der Alarm an, hier das Vorzeichen umdrehen.
+const float RICHTUNG = 1.0f;
+
+// Abweichung von der Referenz in Grad. Positiv = Richtung Überstreckung.
+// Beispiel: Referenz 10 Grad, jetzt 14 Grad, RICHTUNG 1.0 -> Abweichung +4 Grad.
 inline float abweichungGrad(float winkel, float referenz) {
-  // TODO(human): Abweichung ausrechnen (siehe Erklärung im Chat)
-  return 0.0f;
+  return (winkel - referenz) * RICHTUNG;
 }
 
 // ---------- Grenzwert mit Entprellung und Hysterese (gleich wie im Flex-Stufen-Test) ----------
