@@ -106,7 +106,7 @@
   <button id="knopfReferenz" disabled>Referenz setzen</button>
 </div>
 
-<!-- Welche Stufe läuft auf dem Arduino? (Stufe 1-5 = tools/imu_stufen, 6 = jointsense) -->
+<!-- Welche Stufe läuft auf dem Feather? (Stufe 1-5 = tools/imu_stufen, 6 = ein anderer Code) -->
 <div class="karte stufen">
   <div class="name">Stufen-Test</div>
   <div id="anzeigeStufe">Aktuelle Stufe: –</div>
@@ -132,7 +132,7 @@
   <div class="karte" id="karteWinkel"><div class="name">Winkel (Unterarm − Oberarm)</div><div class="wert" id="anzeigeWinkel">–</div></div>
   <div class="karte" id="karteAbweichung"><div class="name">Abweichung</div><div class="wert" id="anzeigeAbweichung">–</div></div>
   <div class="karte" id="karteAlarm"><div class="name">Zu weit (Alarm)</div><div class="wert" id="anzeigeAlarm">–</div></div>
-  <div class="karte" id="karteLed"><div class="name">LED «L» auf dem Board</div><div class="wert" id="anzeigeLed">–</div></div>
+  <div class="karte" id="karteLed"><div class="name">Rote LED auf dem Feather</div><div class="wert" id="anzeigeLed">–</div></div>
   <div class="karte" id="karteMotor"><div class="name">Motor</div><div class="wert" id="anzeigeMotor">–</div></div>
   <div class="karte"><div class="name">Datenrate (Zeilen/s)</div><div class="wert" id="anzeigeRate">0</div></div>
 </div>
@@ -143,7 +143,7 @@
 </div>
 
 <p id="ereignis">Letztes Ereignis: –</p>
-<p id="meldung">Noch nicht verbunden. Knopf «Verbinden» drücken und den Arduino auswählen.</p>
+<p id="meldung">Noch nicht verbunden. Knopf «Verbinden» drücken und den Feather auswählen.</p>
 
 <script>
 "use strict";
@@ -159,7 +159,7 @@ const FREMDE_ZEILEN_GRENZE = 20;   // so viele unbekannte Zeilen ohne S-Zeile = 
 const ZUSTANDSTEXTE = ["Keine Referenz", "Bereit", "Referenz läuft", "IMU-Fehler"];
 
 // Namen und Checklisten der Stufen. Stufe 1-5 schickt tools/imu_stufen (S-Zeile).
-const STUFEN_NAMEN = { 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED", 5: "Motor", 6: "Komplett" };
+const STUFEN_NAMEN = { 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED", 5: "Motor", 6: "anderer Code" };
 const STUFEN_CHECKLISTEN = {
   1: ["Ereignis «IMU 1 (Oberarm) gefunden – WHO_AM_I 0x..»: Wert notieren (0x68 = MPU6050, 0x70 = MPU6500)",
       "Datenrate etwa 50",
@@ -174,12 +174,12 @@ const STUFEN_CHECKLISTEN = {
       "Überstrecken: Abweichung steigt (positiv!), ab dem Grenzwert wird «Zu weit» rot",
       "Zurück: «Zu weit» geht erst unter Grenzwert − Hysterese aus",
       "Beugen: Abweichung wird negativ, kein Alarm"],
-  4: ["Taste an D2 drücken: Ereignis «Taste gedrueckt» und neue Referenz",
-      "LED «L» auf dem Arduino leuchtet genau dann, wenn «Zu weit» rot ist"],
-  5: ["Überstrecken: Motor vibriert", "Zurück: Motor hört auf",
+  4: ["Taste an D5 drücken: Ereignis «Taste gedrueckt» und neue Referenz",
+      "Rote LED auf dem Feather leuchtet genau dann, wenn «Zu weit» rot ist"],
+  5: ["Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 5 nochmals drücken)",
+      "Überstrecken: Motor vibriert", "Zurück: Motor hört auf",
       "Stufe wechseln: Motor ist sofort aus"],
-  6: ["Auf dem Arduino läuft der komplette Code (jointsense.ino).",
-      "Dafür das GUI tools/gui/jointsense_live.html benutzen.",
+  6: ["Auf dem Feather läuft ein anderer Code (z. B. jointsense_flex).",
       "Für Stufe 1–5: tools/imu_stufen/imu_stufen.ino hochladen."]
 };
 
@@ -201,7 +201,7 @@ const daten = {
   ereignis: "",
   stufe: null,              // 1-5 aus der S-Zeile, null = noch keine S-Zeile
   fremdeZeilen: 0,          // unbekannte Zeilen (z. B. vom kompletten Code)
-  punkte: [],               // {zeitMs, n1, n2, abweichung} (zeitMs = Zeit vom Arduino)
+  punkte: [],               // {zeitMs, n1, n2, abweichung} (zeitMs = Zeit vom Feather)
   zeilenZeiten: []          // Empfangszeiten der D-Zeilen (für die Datenrate)
 };
 
@@ -229,7 +229,7 @@ function imuAusZahlen(z) {
   };
 }
 
-// Verarbeitet eine Zeile vom Arduino. Kaputte oder unbekannte Zeilen werden ignoriert.
+// Verarbeitet eine Zeile vom Feather. Kaputte oder unbekannte Zeilen werden ignoriert.
 // Rückgabe: true, wenn die Zeile verstanden wurde.
 function zeileVerarbeiten(zeile, empfangMs) {
   if (typeof zeile !== "string") return false;
@@ -245,7 +245,7 @@ function zeileVerarbeiten(zeile, empfangMs) {
 
   const teile = zeile.split(",");
 
-  // S-Zeile: welche Stufe auf dem Arduino läuft
+  // S-Zeile: welche Stufe auf dem Feather läuft
   if (teile[0] === "S" && teile.length === 2) {
     const s = ganzeZahl(teile[1]);
     if (s === null || s < 1 || s > 5) return false;
@@ -255,7 +255,7 @@ function zeileVerarbeiten(zeile, empfangMs) {
     return true;
   }
 
-  // G-Zeile: Grenzwert x10, Hysterese x10, Motorstärke (0-255)
+  // G-Zeile: Grenzwert x10, Hysterese x10, Motorstärke (Feather/DRV2605L: 0-127, alter Uno: 0-255)
   if (teile[0] === "G" && teile.length === 4) {
     const grenz = ganzeZahl(teile[1]);
     const hyst = ganzeZahl(teile[2]);
@@ -287,7 +287,7 @@ function zeileVerarbeiten(zeile, empfangMs) {
     daten.zuWeit = zuWeit;
     daten.zustand = zustand;
 
-    // Arduino neu gestartet (Zeit springt zurück)? Dann Verlauf leeren.
+    // Feather neu gestartet (Zeit springt zurück)? Dann Verlauf leeren.
     const letzter = daten.punkte[daten.punkte.length - 1];
     if (letzter && zeitMs < letzter.zeitMs) daten.punkte = [];
     daten.punkte.push({
@@ -336,7 +336,7 @@ function aktuelleStufe() {
 // Text für die Stufen-Anzeige, z. B. "Aktuelle Stufe: 2 – IMU 2 Unterarm".
 function stufeText() {
   const s = aktuelleStufe();
-  if (s === null) return "Aktuelle Stufe: warte auf den Arduino …";
+  if (s === null) return "Aktuelle Stufe: warte auf den Feather …";
   return "Aktuelle Stufe: " + s + " – " + STUFEN_NAMEN[s];
 }
 
@@ -357,7 +357,7 @@ function imuHinweis(nummer, imu) {
   if (imu.ok === null) return "";
   if (!imu.ok) {
     const ad0 = nummer === 0 ? "GND" : "3V3";
-    return "Antwortet nicht: SDA → A4, SCL → A5, VCC → 3V3, GND und AD0 → " + ad0 + " prüfen. "
+    return "Antwortet nicht: SDA → SDA (GPIO 2), SCL → SCL (GPIO 3), VCC → 3V3, GND und AD0 → " + ad0 + " prüfen. "
          + "Danach die Stufe nochmals drücken.";
   }
   if (imu.ax === 0 && imu.ay === 0 && imu.az === 0) {
@@ -436,9 +436,9 @@ if (typeof document !== "undefined") {
     }
     schreiber = port.writable ? port.writable.getWriter() : null;
     knopfVerbinden.disabled = true;
-    meldungZeigen("Verbunden. Der Arduino startet neu (etwa 2 s), dann kommen die Daten …");
+    meldungZeigen("Verbunden. Daten kommen …");
     daten.punkte = [];
-    daten.stufe = null;  // erst die S-Zeile vom Arduino sagt, welche Stufe läuft
+    daten.stufe = null;  // erst die S-Zeile vom Feather sagt, welche Stufe läuft
     daten.fremdeZeilen = 0;
     daten.imu = [leereImu(), leereImu()];
 
@@ -472,11 +472,11 @@ if (typeof document !== "undefined") {
     meldungZeigen("Verbindung beendet. Zum Neu-Verbinden «Verbinden» drücken.");
   }
 
-  // Schickt Text an den Arduino. Nur, wenn der Stufen-Test läuft (S-Zeile gesehen).
+  // Schickt Text an den Feather. Nur, wenn der Stufen-Test läuft (S-Zeile gesehen).
   async function senden(text, meldungDanach) {
     if (!schreiber) return;
     if (daten.stufe === null) {
-      meldungZeigen("Das geht nur mit tools/imu_stufen/imu_stufen.ino auf dem Arduino.");
+      meldungZeigen("Das geht nur mit tools/imu_stufen/imu_stufen.ino auf dem Feather.");
       return;
     }
     try {
@@ -493,7 +493,7 @@ if (typeof document !== "undefined") {
   }
 
   // Knopf «Stufe 1» bis «Stufe 5»: schickt die Ziffer.
-  // Die Anzeige oben wechselt erst, wenn der Arduino mit "S,<stufe>" antwortet.
+  // Die Anzeige oben wechselt erst, wenn der Feather mit "S,<stufe>" antwortet.
   function stufeWaehlen(nummer) {
     senden(String(nummer), "Stufe " + nummer + " angefragt …");
   }
@@ -630,9 +630,9 @@ if (typeof document !== "undefined") {
     document.getElementById("anzeigeStufe").textContent = verbunden ? stufeText() : "Aktuelle Stufe: –";
     let hinweis = "Noch nicht verbunden.";
     if (verbunden && s === 6) {
-      hinweis = "Auf dem Arduino läuft ein anderer Code (wohl jointsense.ino). Für Stufe 1–5 zuerst tools/imu_stufen/imu_stufen.ino hochladen.";
+      hinweis = "Auf dem Feather läuft ein anderer Code (z. B. jointsense_flex). Für Stufe 1–5 zuerst tools/imu_stufen/imu_stufen.ino hochladen.";
     } else if (verbunden && s === null) {
-      hinweis = "Verbunden, warte auf die erste Meldung vom Arduino …";
+      hinweis = "Verbunden, warte auf die erste Meldung vom Feather …";
     } else if (verbunden) {
       hinweis = "Stufen-Test läuft. Mit den Knöpfen wechseln (kein neues Hochladen nötig).";
     }

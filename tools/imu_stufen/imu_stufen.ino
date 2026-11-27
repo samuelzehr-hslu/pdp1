@@ -1,23 +1,22 @@
-// imu_stufen.ino - Stufen-Test für Prototyp 1 (2 IMUs, Arduino Uno/Nano)
+// imu_stufen.ino - Stufen-Test für das IMU-Konzept auf dem Adafruit Feather RP2040
 //
 // Wozu? Schritt für Schritt prüfen, ob die Hardware geht. Jede Stufe bringt EIN neues Teil dazu:
 //   Stufe 1  IMU 1       : nur IMU 1 (Oberarm, 0x68) lesen: Beschleunigung, Gyro, Neigung
 //   Stufe 2  IMU 2       : + IMU 2 (Unterarm, 0x69)
 //   Stufe 3  Grenzwert   : + Winkel, Referenz setzen, Abweichung in Grad, Grenzwert mit Hysterese
-//   Stufe 4  Taste + LED : + Taste D2 setzt die Referenz, LED "L" auf dem Board = "zu weit"
-//   Stufe 5  Motor       : + Vibrationsmotor an D9, vibriert bei "zu weit"
-//   Stufe 6  Komplett    : das ist NICHT dieser Sketch, sondern jointsense/jointsense.ino
+//   Stufe 4  Taste + LED : + Taste D5 setzt die Referenz, rote LED auf dem Feather = "zu weit"
+//   Stufe 5  Motor       : + DRV2605L, Motor vibriert bei "zu weit"
+//   Stufe 6  Komplett    : gibt es für den Feather noch nicht (jointsense/jointsense.ino ist für den Uno)
 //
 // Nur EINMAL hochladen. Die Stufe wechselt man im GUI (tools/gui_imu_stufen/imu_stufen_live.html)
 // oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 5.
 // Enter = Referenz setzen (ab Stufe 3). Nach dem Einschalten läuft Stufe 1.
-// Achtung: Der Uno startet neu, sobald der PC den Port öffnet. Dann ist wieder Stufe 1.
 //
-// Absichtlich NICHT drin (das kommt erst in Stufe 6): Sensorfusion mit Gyro und Scharnier-Achse,
-// Einmessen in 2 Schritten, Fehlermuster am Motor. Fehler werden hier nur EINMAL gemeldet.
+// Absichtlich NICHT drin: Sensorfusion mit Gyro und Scharnier-Achse, Einmessen in 2 Schritten,
+// Watchdog, Fehlermuster am Motor. Fehler werden hier nur EINMAL gemeldet.
 //
-// Zeilen an den PC:
-//   S,<stufe>                                     welche Stufe läuft (beim Start und beim Wechsel)
+// Zeilen an den PC (gleiches Format wie die Uno-Version, darum passt das gleiche GUI):
+//   S,<stufe>                                     welche Stufe läuft (beim Verbinden und beim Wechsel)
 //   G,<grenzwert x10>,<hysterese x10>,<motorstärke>
 //   D,<zeit ms>,<IMU 1: ok,ax,ay,az,gx,gy,gz,neigung>,<IMU 2: gleich>,<winkel>,<abweichung>,<zu weit>,<zustand>
 //       ok = 0/1, ax/ay/az in tausendstel g (1000 = 1 g), gx/gy/gz in Grad/s,
@@ -30,31 +29,34 @@
 //   3. STUFE wechseln
 //   4. MESSEN und REFERENZ
 //   5. IMU (MPU6050 über I2C)
-//   6. TASTE und SERIAL
-//   7. MELDUNGEN an den PC
-//
-// Hinweis: F("Text") speichert den Text im Flash statt im knappen RAM (der Uno hat nur 2 KB RAM).
+//   6. MOTOR (DRV2605L über I2C)
+//   7. TASTE und SERIAL
+//   8. MELDUNGEN an den PC
 
 #include <Wire.h>
 #include <math.h>
+#include <stdio.h>
+#include <string.h>
 #include "pins.h"
 #include "stufen_logik.h"
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
-const float GRENZWERT_GRAD = 3.0f;      // ab so viel Abweichung ist es "zu weit" (wie jointsense.ino)
+const float GRENZWERT_GRAD = 3.0f;      // ab so viel Abweichung ist es "zu weit"
 const float HYSTERESE_GRAD = 2.0f;      // "zu weit" endet erst unter Grenzwert - Hysterese
-const unsigned long ENTPRELL_MS = 80;   // so lange muss die Abweichung über dem Grenzwert sein
-const int MOTOR_STAERKE = 200;          // PWM-Wert 0 (aus) bis 255 (volle Kraft)
+const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein
+const uint8_t MOTOR_STAERKE = 100;      // Stärke der Vibration 0 bis 127 (wie im Flex-Stufen-Test)
 
 // Feste Werte
 const unsigned long SERIAL_BAUD = 115200;
-const unsigned long MESS_INTERVALL_MS = 20;   // 50 Messungen pro Sekunde
-const int REFERENZ_ANZAHL = 50;               // Referenz = Mittelwert aus 50 Messungen (1 Sekunde)
-const unsigned long TASTE_ENTPRELL_MS = 50;   // Taste muss 50 ms ruhig sein
-const unsigned long I2C_ZEITLIMIT_US = 25000; // höchstens 25 ms pro I2C-Befehl, dann Bus zurücksetzen
-const int SERIAL_MAX_PRO_LOOP = 64;           // höchstens so viele Zeichen pro loop() lesen
-const int LETZTE_STUFE = 5;                   // Stufe 6 ist der richtige Code
+const uint32_t MESS_INTERVALL_MS = 20;      // 50 Messungen pro Sekunde
+const int REFERENZ_ANZAHL = 50;             // Referenz = Mittelwert aus 50 Messungen (1 Sekunde)
+const uint32_t TASTE_ENTPRELL_MS = 30;      // Taste muss 30 ms ruhig sein
+const uint32_t I2C_ZEITLIMIT_MS = 10;       // höchstens 10 ms pro I2C-Befehl
+const int SERIAL_MAX_PRO_LOOP = 64;         // höchstens so viele Zeichen pro loop() lesen
+const int LETZTE_STUFE = 5;
+
+static_assert(MOTOR_STAERKE <= 127, "MOTOR_STAERKE muss 0 bis 127 sein");
 
 // Zustandsnummern für die D-Zeile
 const uint8_t ZUSTAND_KEINE_REFERENZ = 0;
@@ -71,6 +73,17 @@ const uint8_t MPU_GYRO_500 = 0x08;         // Gyro +-500 Grad/s (gleich wie join
 const long ACC_PRO_G = 16384;              // Rohwerte pro g bei +-2 g (Standard)
 const float GYRO_PRO_GRAD = 65.5f;         // Rohwerte pro Grad/s bei +-500 Grad/s
 
+// Register des DRV2605L (aus dem Datenblatt von Texas Instruments, gleich wie flex_stufen)
+const uint8_t DRV_REG_STATUS = 0x00;
+const uint8_t DRV_REG_MODUS = 0x01;
+const uint8_t DRV_REG_RTP = 0x02;        // Stärke im Echtzeit-Modus
+const uint8_t DRV_REG_GO = 0x0C;
+const uint8_t DRV_REG_FEEDBACK = 0x1A;   // Bit 7: 0 = ERM-Motor
+const uint8_t DRV_REG_CONTROL3 = 0x1D;   // Bit 5: ERM ohne Regelung, Bit 3: Zahlenformat
+const uint8_t DRV_MODUS_INTERN = 0x00;   // aktiv, spielt nichts
+const uint8_t DRV_MODUS_RTP = 0x05;      // Echtzeit-Modus: Stärke = Register RTP
+const uint8_t DRV_MODUS_STANDBY = 0x40;  // Standby: Motor sicher aus
+
 // ---------- Variablen ----------
 int stufe = 1;                     // welche Stufe gerade läuft (1 bis 5)
 
@@ -82,7 +95,8 @@ struct ImuDaten {
   float neigung = 0.0f;            // Neigung in Grad
 };
 ImuDaten imu[2];                   // imu[0] = IMU 1 (Oberarm), imu[1] = IMU 2 (Unterarm)
-const int IMU_ADRESSE[2] = {IMU1_ADRESSE, IMU2_ADRESSE};
+const uint8_t IMU_ADRESSE[2] = {IMU1_ADRESSE, IMU2_ADRESSE};
+const char *IMU_NAME[2] = {"IMU 1 (Oberarm)", "IMU 2 (Unterarm)"};
 
 float referenzGrad = 0.0f;         // Winkel beim Referenz setzen
 bool referenzDa = false;           // wurde schon eine Referenz gesetzt?
@@ -95,35 +109,40 @@ bool zuWeit = false;               // Ergebnis der Grenzwert-Prüfung
 float winkel = 0.0f;               // Ellbogenwinkel (ab Stufe 3)
 float abweichung = 0.0f;           // Abweichung von der Referenz (ab Stufe 3)
 
+bool motorOk = false;              // hat der DRV2605L geantwortet? (nur Stufe 5)
+bool motorAn = false;              // was wir dem Motor zuletzt befohlen haben
+
 bool tasteStabil = false;          // entprellter Zustand der Taste (true = gedrückt)
 bool tasteLetzterWert = false;     // roher Wert beim letzten Lesen
-unsigned long tasteWechselMs = 0;  // wann hat sich der rohe Wert zuletzt geändert?
+uint32_t tasteWechselMs = 0;       // wann hat sich der rohe Wert zuletzt geändert?
 
-unsigned long letzteMessungMs = 0;
+uint32_t letzteMessungMs = 0;
+bool usbWarVerbunden = false;
 
 // ---------- 2. setup() und loop() ----------
 
 void setup() {
-  // Sicherheit zuerst: Motor aus, LED aus
-  pinMode(PIN_MOTOR_PWM, OUTPUT);
-  pinMode(PIN_MOTOR_IN2, OUTPUT);
-  digitalWrite(PIN_MOTOR_IN2, LOW);   // IN2 bleibt immer LOW
-  analogWrite(PIN_MOTOR_PWM, 0);
   pinMode(PIN_STATUS_LED, OUTPUT);
   digitalWrite(PIN_STATUS_LED, LOW);
-  pinMode(PIN_TASTER, INPUT_PULLUP);  // Taste gegen GND, nicht gedrückt = HIGH
+  pinMode(PIN_TASTE, INPUT_PULLUP);
 
-  Serial.begin(SERIAL_BAUD);
-  Wire.begin();                       // I2C starten (SDA = A4, SCL = A5)
-  Wire.setClock(400000);              // schneller Bus (400 kHz)
-  Wire.setWireTimeout(I2C_ZEITLIMIT_US, true);  // true = Bus nach Zeitüberschreitung zurücksetzen
+  Wire.setSDA(PIN_SDA);
+  Wire.setSCL(PIN_SCL);
+  Wire.begin();
+  Wire.setClock(400000);                    // schneller Bus (400 kHz)
+  Wire.setTimeout(I2C_ZEITLIMIT_MS, true);  // true = Bus nach Zeitüberschreitung zurücksetzen
+  // Sicherheit: Falls der Motor von vorher noch vibriert, still ausschalten (keine Meldung).
+  drvRegisterSchreiben(DRV_REG_RTP, 0);
+  drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_STANDBY);
 
-  stufeWechseln(1);                   // meldet Stufe 1 und sucht IMU 1
+  Serial.begin(SERIAL_BAUD);   // nicht auf den PC warten
+
+  stufeWechseln(1);            // sucht IMU 1 (die Meldungen sieht nur, wer schon verbunden ist)
   letzteMessungMs = millis();
 }
 
 void loop() {
-  unsigned long jetzt = millis();
+  uint32_t jetzt = millis();
 
   serialLesen();
   if (stufe >= 4) {
@@ -138,18 +157,20 @@ void loop() {
     }
     messZyklus(jetzt);
   }
+
+  usbVerbindungPruefen();
 }
 
 // ---------- 3. STUFE wechseln ----------
 
-// Schreibt den Namen der Stufe (für die Meldungen).
-void stufenNameSchreiben(int s) {
-  if (s == 1) Serial.print(F("IMU 1 Oberarm"));
-  else if (s == 2) Serial.print(F("IMU 2 Unterarm"));
-  else if (s == 3) Serial.print(F("Grenzwert"));
-  else if (s == 4) Serial.print(F("Taste + LED"));
-  else if (s == 5) Serial.print(F("Motor"));
-  else Serial.print('?');
+// Name der Stufe für die Meldungen.
+const char *stufenName(int s) {
+  if (s == 1) return "IMU 1 Oberarm";
+  if (s == 2) return "IMU 2 Unterarm";
+  if (s == 3) return "Grenzwert";
+  if (s == 4) return "Taste + LED";
+  if (s == 5) return "Motor";
+  return "?";
 }
 
 // Wie viele IMUs braucht diese Stufe? Stufe 1: nur IMU 1. Ab Stufe 2: beide.
@@ -167,7 +188,12 @@ void stufeWechseln(int neueStufe) {
   }
 
   // Aufräumen: Motor aus, LED aus, Alarm zurücksetzen
-  analogWrite(PIN_MOTOR_PWM, 0);
+  if (motorOk) {
+    drvRegisterSchreiben(DRV_REG_RTP, 0);
+    drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_STANDBY);
+  }
+  motorOk = false;
+  motorAn = false;
   digitalWrite(PIN_STATUS_LED, LOW);
   grenzwertZustand = GrenzwertZustand{};
   zuWeit = false;
@@ -177,11 +203,9 @@ void stufeWechseln(int neueStufe) {
   stufe = neueStufe;
   stufeSenden();
 
-  Serial.print(F("E,Stufe "));
-  Serial.print(stufe);
-  Serial.print(F(" - "));
-  stufenNameSchreiben(stufe);
-  Serial.println();
+  char text[64];
+  snprintf(text, sizeof(text), "Stufe %d - %s", stufe, stufenName(stufe));
+  ereignisSenden(text);
 
   // Die IMUs dieser Stufe suchen, aufwecken und melden, welcher Chip es ist.
   imu[0].ok = false;
@@ -189,12 +213,22 @@ void stufeWechseln(int neueStufe) {
   for (int i = 0; i < anzahlImus(); i++) {
     imuSuchen(i);
   }
+
+  // Erst in Stufe 5 wird der Motor-Treiber gesucht.
+  if (stufe == 5) {
+    motorOk = motorTreiberEinrichten();
+    if (motorOk) {
+      ereignisSenden("DRV2605L gefunden - Motor bereit");
+    } else {
+      ereignisSenden("DRV2605L nicht gefunden - SDA SCL VIN GND pruefen");
+    }
+  }
 }
 
 // ---------- 4. MESSEN und REFERENZ ----------
 
 // Ein Messzyklus (alle 20 ms). Was passiert, hängt von der Stufe ab.
-void messZyklus(unsigned long jetzt) {
+void messZyklus(uint32_t jetzt) {
   // --- Stufe 1 und 2: IMUs lesen ---
   for (int i = 0; i < anzahlImus(); i++) {
     imuMessen(i);
@@ -221,14 +255,14 @@ void messZyklus(unsigned long jetzt) {
     }
   }
 
-  // --- ab Stufe 4: LED "L" auf dem Board zeigt "zu weit" ---
+  // --- ab Stufe 4: rote LED auf dem Feather zeigt "zu weit" ---
   if (stufe >= 4) {
     digitalWrite(PIN_STATUS_LED, zuWeit ? HIGH : LOW);
   }
 
-  // --- ab Stufe 5: Motor vibriert bei "zu weit" ---
+  // --- Stufe 5: Motor vibriert bei "zu weit" ---
   if (stufe >= 5) {
-    analogWrite(PIN_MOTOR_PWM, zuWeit ? MOTOR_STAERKE : 0);
+    motorSetzen(zuWeit);
   }
 
   datenzeileSenden(jetzt);
@@ -243,14 +277,14 @@ void referenzStarten() {
   referenzZaehler = 0;
   referenzSumme = 0.0f;
   grenzwertZustand = GrenzwertZustand{};
-  Serial.println(F("E,Referenz wird gemessen - Arm 1 s gestreckt und ruhig halten"));
+  ereignisSenden("Referenz wird gemessen - Arm 1 s gestreckt und ruhig halten");
 }
 
 // Sammelt einen Winkel für die Referenz. Nach 50 Werten ist die Referenz fertig.
 void referenzWeiter(bool alleOk) {
   if (!alleOk) {
     referenzLaeuft = false;
-    Serial.println(F("E,Referenz abgebrochen - IMU antwortet nicht"));
+    ereignisSenden("Referenz abgebrochen - IMU antwortet nicht");
     return;
   }
   referenzSumme += winkel;
@@ -259,9 +293,13 @@ void referenzWeiter(bool alleOk) {
     referenzGrad = referenzSumme / REFERENZ_ANZAHL;
     referenzDa = true;
     referenzLaeuft = false;
-    Serial.print(F("E,Referenz gesetzt - Winkel "));
-    Serial.print(referenzGrad, 1);    // 1 Stelle nach dem Komma
-    Serial.println(F(" Grad"));
+    // Winkel in Zehntelgrad als ganze Zahl, dann mit Komma schreiben (z. B. -123 -> "-12.3")
+    long zehntel = lroundf(referenzGrad * 10.0f);
+    long betrag = zehntel < 0 ? -zehntel : zehntel;
+    char text[64];
+    snprintf(text, sizeof(text), "Referenz gesetzt - Winkel %s%ld.%ld Grad",
+             zehntel < 0 ? "-" : "", betrag / 10, betrag % 10);
+    ereignisSenden(text);
   }
 }
 
@@ -277,61 +315,54 @@ uint8_t zustandBestimmen() {
 
 // ---------- 5. IMU (MPU6050 über I2C) ----------
 
-// Schreibt den Namen der IMU, z. B. "IMU 1 (Oberarm)".
-void imuNameSchreiben(int i) {
-  if (i == 0) Serial.print(F("IMU 1 (Oberarm)"));
-  else Serial.print(F("IMU 2 (Unterarm)"));
-}
-
-// Schreibt einen Wert in ein Register der IMU. true = hat geklappt.
-bool imuRegisterSchreiben(int adresse, uint8_t reg, uint8_t wert) {
+// Schreibt einen Wert in ein Register eines I2C-Chips. true = hat geklappt.
+bool registerSchreiben(uint8_t adresse, uint8_t reg, uint8_t wert) {
   Wire.beginTransmission(adresse);
   Wire.write(reg);
   Wire.write(wert);
   return Wire.endTransmission() == 0;
 }
 
-// Liest ein Register der IMU. true = hat geklappt, der Wert steht dann in "wert".
-bool imuRegisterLesen(int adresse, uint8_t reg, uint8_t &wert) {
+// Liest ein Register eines I2C-Chips. true = hat geklappt, der Wert steht dann in "wert".
+bool registerLesen(uint8_t adresse, uint8_t reg, uint8_t &wert) {
   Wire.beginTransmission(adresse);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) {
     return false;
   }
-  if (Wire.requestFrom((uint8_t)adresse, (uint8_t)1) != 1) {
+  if (Wire.requestFrom(adresse, (uint8_t)1) != 1) {
     return false;
   }
-  wert = (uint8_t)Wire.read();
+  int gelesen = Wire.read();
+  if (gelesen < 0 || gelesen > 255) {
+    return false;
+  }
+  wert = (uint8_t)gelesen;
   return true;
 }
 
 // Weckt die IMU auf und stellt den Gyro-Bereich ein. true = sie hat geantwortet.
-bool imuStarten(int adresse) {
-  if (!imuRegisterSchreiben(adresse, MPU_REG_POWER, 0x00)) {
+bool imuStarten(uint8_t adresse) {
+  if (!registerSchreiben(adresse, MPU_REG_POWER, 0x00)) {
     return false;
   }
-  return imuRegisterSchreiben(adresse, MPU_REG_GYRO_CONFIG, MPU_GYRO_500);
+  return registerSchreiben(adresse, MPU_REG_GYRO_CONFIG, MPU_GYRO_500);
 }
 
 // Sucht IMU i beim Stufenwechsel und meldet das Ergebnis EINMAL.
 // WHO_AM_I sagt, welcher Chip es ist: 0x68 = MPU6050, 0x70 = MPU6500, 0x71 = MPU9250.
 void imuSuchen(int i) {
-  int adresse = IMU_ADRESSE[i];
   uint8_t chip = 0;
-  bool gefunden = imuStarten(adresse) && imuRegisterLesen(adresse, MPU_REG_WHO_AM_I, chip);
+  bool gefunden = imuStarten(IMU_ADRESSE[i]) && registerLesen(IMU_ADRESSE[i], MPU_REG_WHO_AM_I, chip);
 
-  Serial.print(F("E,"));
-  imuNameSchreiben(i);
+  char text[72];
   if (gefunden) {
-    Serial.print(F(" gefunden - WHO_AM_I 0x"));
-    Serial.println(chip, HEX);
+    snprintf(text, sizeof(text), "%s gefunden - WHO_AM_I 0x%02X", IMU_NAME[i], chip);
   } else {
-    if (i == 0) {
-      Serial.println(F(" fehlt - SDA A4 SCL A5 VCC 3V3 GND und AD0 an GND pruefen"));
-    } else {
-      Serial.println(F(" fehlt - SDA A4 SCL A5 VCC 3V3 GND und AD0 an 3V3 pruefen"));
-    }
+    snprintf(text, sizeof(text), "%s fehlt - SDA SCL 3V3 GND und AD0 an %s pruefen",
+             IMU_NAME[i], i == 0 ? "GND" : "3V3");
   }
+  ereignisSenden(text);
   imu[i].ok = gefunden;
 }
 
@@ -344,33 +375,30 @@ void imuMessen(int i) {
   bool ok = imuLesen(IMU_ADRESSE[i], imu[i]);
 
   if (ok != warOk) {
-    Serial.print(F("E,"));
-    imuNameSchreiben(i);
-    if (ok) {
-      Serial.println(F(" antwortet wieder"));
-    } else {
-      Serial.println(F(" antwortet nicht mehr - Kabel pruefen"));
-    }
+    char text[72];
+    snprintf(text, sizeof(text), "%s %s", IMU_NAME[i],
+             ok ? "antwortet wieder" : "antwortet nicht mehr - Kabel pruefen");
+    ereignisSenden(text);
   }
   imu[i].ok = ok;
 }
 
 // Liest 2 Bytes vom I2C-Bus und macht daraus eine Zahl (High-Byte zuerst).
 int16_t bytesZuZahl() {
-  uint8_t hoch = Wire.read();
-  uint8_t tief = Wire.read();
+  uint8_t hoch = (uint8_t)Wire.read();
+  uint8_t tief = (uint8_t)Wire.read();
   return (int16_t)(((uint16_t)hoch << 8) | tief);
 }
 
 // Liest Beschleunigung und Gyro einer IMU (14 Bytes ab Register 0x3B).
 // true = hat geklappt, die Werte stehen dann in "daten".
-bool imuLesen(int adresse, ImuDaten &daten) {
+bool imuLesen(uint8_t adresse, ImuDaten &daten) {
   Wire.beginTransmission(adresse);
   Wire.write(MPU_REG_DATEN);
   if (Wire.endTransmission(false) != 0) {
     return false;                     // IMU hat nicht geantwortet
   }
-  uint8_t anzahl = Wire.requestFrom((uint8_t)adresse, (uint8_t)14);
+  uint8_t anzahl = Wire.requestFrom(adresse, (uint8_t)14);
   if (anzahl < 14 || Wire.available() < 14) {
     while (Wire.available() > 0) {    // Reste wegwerfen, damit nichts hängen bleibt
       Wire.read();
@@ -387,16 +415,66 @@ bool imuLesen(int adresse, ImuDaten &daten) {
   daten.gy = bytesZuZahl();
   daten.gz = bytesZuZahl();
 
+  // Die Neigung braucht keine Umrechnung in g: Es zählt nur das Verhältnis von x, y, z.
   daten.neigung = neigungGrad((float)daten.ax, (float)daten.ay, (float)daten.az);
-  // (Die Neigung braucht keine Umrechnung in g: Es zählt nur das Verhältnis von x, y, z.)
   return true;
 }
 
-// ---------- 6. TASTE und SERIAL ----------
+// ---------- 6. MOTOR (DRV2605L über I2C, gleich wie flex_stufen) ----------
+
+bool drvRegisterSchreiben(uint8_t reg, uint8_t wert) {
+  return registerSchreiben(I2C_ADRESSE_DRV2605L, reg, wert);
+}
+
+bool drvRegisterLesen(uint8_t reg, uint8_t &wert) {
+  return registerLesen(I2C_ADRESSE_DRV2605L, reg, wert);
+}
+
+// Sucht den DRV2605L und stellt ihn für einen ERM-Motor im Echtzeit-Modus ein.
+// true = alles hat geklappt.
+bool motorTreiberEinrichten() {
+  bool ok = drvRegisterSchreiben(DRV_REG_RTP, 0);
+  ok = drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_INTERN) && ok;
+  ok = drvRegisterSchreiben(DRV_REG_GO, 0) && ok;
+
+  uint8_t status = 0;
+  if (!drvRegisterLesen(DRV_REG_STATUS, status)) {
+    return false;  // Chip antwortet nicht
+  }
+
+  uint8_t feedback = 0;
+  ok = drvRegisterLesen(DRV_REG_FEEDBACK, feedback) && ok;
+  ok = drvRegisterSchreiben(DRV_REG_FEEDBACK, (uint8_t)(feedback & 0x7F)) && ok;  // ERM
+
+  uint8_t control3 = 0;
+  ok = drvRegisterLesen(DRV_REG_CONTROL3, control3) && ok;
+  ok = drvRegisterSchreiben(DRV_REG_CONTROL3, (uint8_t)((control3 | 0x20) & ~0x08)) && ok;
+
+  ok = drvRegisterSchreiben(DRV_REG_RTP, 0) && ok;
+  ok = drvRegisterSchreiben(DRV_REG_MODUS, DRV_MODUS_RTP) && ok;
+  return ok;
+}
+
+// Schaltet den Motor an oder aus. Schreibt nur, wenn sich etwas ändert (weniger I2C-Verkehr).
+void motorSetzen(bool an) {
+  if (!motorOk || an == motorAn) {
+    return;
+  }
+  if (drvRegisterSchreiben(DRV_REG_RTP, an ? MOTOR_STAERKE : 0)) {
+    motorAn = an;
+  } else {
+    // Einmal melden, dann Ruhe. Neu versuchen: im GUI nochmals "Stufe 5" drücken.
+    motorOk = false;
+    motorAn = false;
+    ereignisSenden("DRV2605L antwortet nicht mehr - Stufe 5 neu waehlen");
+  }
+}
+
+// ---------- 7. TASTE und SERIAL ----------
 
 // Liest die Taste (gedrückt = LOW wegen Pullup). Ein neuer Druck startet die Referenz.
-void tasteLesen(unsigned long jetzt) {
-  bool gedrueckt = digitalRead(PIN_TASTER) == LOW;
+void tasteLesen(uint32_t jetzt) {
+  bool gedrueckt = digitalRead(PIN_TASTE) == LOW;
   if (gedrueckt != tasteLetzterWert) {
     tasteLetzterWert = gedrueckt;   // Wert hat sich geändert: Stoppuhr neu starten
     tasteWechselMs = jetzt;
@@ -406,7 +484,7 @@ void tasteLesen(unsigned long jetzt) {
   if (jetzt - tasteWechselMs >= TASTE_ENTPRELL_MS && gedrueckt != tasteStabil) {
     tasteStabil = gedrueckt;
     if (tasteStabil) {
-      Serial.println(F("E,Taste gedrueckt"));
+      ereignisSenden("Taste gedrueckt");
       referenzStarten();
     }
   }
@@ -427,58 +505,78 @@ void serialLesen() {
   }
 }
 
-// ---------- 7. MELDUNGEN an den PC ----------
+// ---------- 8. MELDUNGEN an den PC ----------
 
-// Schreibt ein Komma und danach die Zahl (ein Feld der D-Zeile).
-void feldSchreiben(long wert) {
-  Serial.print(',');
-  Serial.print(wert);
+// Schickt eine Zeile nur, wenn im USB-Puffer Platz ist. So hängt das Programm nie,
+// wenn der PC nicht mitliest.
+void zeileSenden(const char *text) {
+  size_t laenge = strlen(text);
+  if (Serial.availableForWrite() < (int)laenge) {
+    return;
+  }
+  Serial.write((const uint8_t *)text, laenge);
+}
+
+// Ereignis melden: "E,<text>". Text ohne Komma, höchstens 70 Zeichen.
+void ereignisSenden(const char *text) {
+  char zeile[80];
+  snprintf(zeile, sizeof(zeile), "E,%.70s\n", text);
+  zeileSenden(zeile);
 }
 
 // Rundet auf eine ganze Zahl (z. B. für Zehntelgrad: 12.34 Grad x 10 = 123).
 long runden(float wert) {
   if (isnan(wert)) return 0;
-  return lround(wert);
+  if (wert > 999999.0f) return 999999L;
+  if (wert < -999999.0f) return -999999L;
+  return lroundf(wert);
 }
 
-// Schreibt die 8 Felder einer IMU: ok, ax, ay, az (tausendstel g), gx, gy, gz (Grad/s), neigung x10.
-// Hat die IMU nicht geantwortet: ok = 0 und überall 0.
-void imuFelderSchreiben(const ImuDaten &d) {
+// Hängt die 8 Felder einer IMU an "zeile" an: ok, ax, ay, az (tausendstel g), gx, gy, gz (Grad/s),
+// neigung x10. Hat die IMU nicht geantwortet: ok = 0 und überall 0.
+void imuFelderAnhaengen(char *zeile, size_t groesse, const ImuDaten &d) {
+  size_t laenge = strlen(zeile);
   if (!d.ok) {
-    Serial.print(F(",0,0,0,0,0,0,0,0"));
+    snprintf(zeile + laenge, groesse - laenge, ",0,0,0,0,0,0,0,0");
     return;
   }
-  feldSchreiben(1);
-  feldSchreiben((long)d.ax * 1000 / ACC_PRO_G);
-  feldSchreiben((long)d.ay * 1000 / ACC_PRO_G);
-  feldSchreiben((long)d.az * 1000 / ACC_PRO_G);
-  feldSchreiben(runden(d.gx / GYRO_PRO_GRAD));
-  feldSchreiben(runden(d.gy / GYRO_PRO_GRAD));
-  feldSchreiben(runden(d.gz / GYRO_PRO_GRAD));
-  feldSchreiben(runden(d.neigung * 10.0f));
+  snprintf(zeile + laenge, groesse - laenge, ",1,%ld,%ld,%ld,%ld,%ld,%ld,%ld",
+           (long)d.ax * 1000 / ACC_PRO_G, (long)d.ay * 1000 / ACC_PRO_G, (long)d.az * 1000 / ACC_PRO_G,
+           runden(d.gx / GYRO_PRO_GRAD), runden(d.gy / GYRO_PRO_GRAD), runden(d.gz / GYRO_PRO_GRAD),
+           runden(d.neigung * 10.0f));
 }
 
 // D-Zeile: eine pro Messzyklus. Das Feld "zu weit" zeigt den Alarm (in Stufe 5 = Motor an).
-void datenzeileSenden(unsigned long jetzt) {
-  Serial.print('D');
-  Serial.print(',');
-  Serial.print(jetzt);          // millis() ohne Vorzeichen
-  imuFelderSchreiben(imu[0]);
-  imuFelderSchreiben(imu[1]);
-  feldSchreiben(runden(winkel * 10.0f));
-  feldSchreiben(runden(abweichung * 10.0f));
-  feldSchreiben(zuWeit ? 1 : 0);
-  feldSchreiben(zustandBestimmen());
-  Serial.print('\n');
+// Die ganze Zeile wird zuerst gebaut und dann auf einmal geschickt (nie eine halbe Zeile).
+void datenzeileSenden(uint32_t jetzt) {
+  char zeile[180];
+  snprintf(zeile, sizeof(zeile), "D,%lu", (unsigned long)jetzt);
+  imuFelderAnhaengen(zeile, sizeof(zeile), imu[0]);
+  imuFelderAnhaengen(zeile, sizeof(zeile), imu[1]);
+  size_t laenge = strlen(zeile);
+  snprintf(zeile + laenge, sizeof(zeile) - laenge, ",%ld,%ld,%d,%u\n",
+           runden(winkel * 10.0f), runden(abweichung * 10.0f), zuWeit ? 1 : 0,
+           (unsigned)zustandBestimmen());
+  zeileSenden(zeile);
 }
 
 // S-Zeile: welche Stufe läuft. G-Zeile: Grenzwert, Hysterese, Motorstärke.
 void stufeSenden() {
-  Serial.print(F("S,"));
-  Serial.println(stufe);
-  Serial.print(F("G,"));
-  Serial.print(runden(GRENZWERT_GRAD * 10.0f));
-  feldSchreiben(runden(HYSTERESE_GRAD * 10.0f));
-  feldSchreiben(MOTOR_STAERKE);
-  Serial.println();
+  char zeile[48];
+  snprintf(zeile, sizeof(zeile), "S,%d\n", stufe);
+  zeileSenden(zeile);
+  snprintf(zeile, sizeof(zeile), "G,%ld,%ld,%u\n", runden(GRENZWERT_GRAD * 10.0f),
+           runden(HYSTERESE_GRAD * 10.0f), (unsigned)MOTOR_STAERKE);
+  zeileSenden(zeile);
+}
+
+// Öffnet der PC den Port (z. B. GUI verbindet), schicken wir Stufe, Einstellungen und
+// suchen die IMUs neu. Der Feather startet dabei NICHT neu (anders als der Uno),
+// sonst würde das GUI nie erfahren, welche Stufe läuft und welcher Chip gefunden wurde.
+void usbVerbindungPruefen() {
+  bool verbunden = (bool)Serial;
+  if (verbunden && !usbWarVerbunden) {
+    stufeWechseln(stufe);   // gleiche Stufe nochmals: meldet alles und sucht die IMUs
+  }
+  usbWarVerbunden = verbunden;
 }
