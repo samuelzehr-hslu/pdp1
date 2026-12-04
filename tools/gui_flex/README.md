@@ -23,6 +23,18 @@ Für Prototyp 1 (2 IMUs) gibt es ein eigenes GUI in `tools/gui/`. Die beiden pas
 6. Zum Einmessen: Arm entspannt gestreckt halten, Knopf **«Einmessen»** drücken (oder die Taste am Gerät)
    und den Arm 2 Sekunden ruhig lassen. Fertig ist es, wenn der Motor kurz vibriert und der Zustand «Bereit» zeigt.
 
+## Stufen-Test (Schritt für Schritt)
+
+Mit `tools/flex_stufen/flex_stufen.ino` auf dem Feather zeigt das GUI oben einen **Stufen-Test**:
+
+- **«Aktuelle Stufe: 2 – Grenzwert»**: Das meldet der Feather selbst. Der Text zeigt also, was wirklich läuft.
+- Knöpfe **Stufe 1 bis 4**: wechseln die Stufe, ohne neu hochzuladen.
+- Jede Stufe zeigt nur ihre Anzeigen und eine **Checkliste zum Abhaken**.
+  Stufe 1 zeigt im Diagramm den ADC-Rohwert statt der Abweichung.
+- Läuft der richtige Code (`jointsense_flex`), steht dort **«Stufe 5 – Komplett»**, und das GUI sieht aus wie immer.
+
+Die Anleitung steht in `tools/flex_stufen/README.md`.
+
 ## Was du siehst
 
 | Anzeige | Bedeutung |
@@ -46,6 +58,18 @@ Für Prototyp 1 (2 IMUs) gibt es ein eigenes GUI in `tools/gui/`. Die beiden pas
 | Zustand «Sensor-Ausfall» | Flex-Sensor oder Kabel prüfen (ADC unter 100 = Kabel ab, über 3995 = Kurzschluss). |
 | Zustand «Motor-Ausfall» | Verkabelung zum DRV2605L prüfen (SDA, SCL, VIN, GND). |
 
+## Aufzeichnen (Messverlauf als Datei)
+
+1. **Testname** eintragen (Pflicht, z. B. «Ueberstrecken Sam»), wenn ihr wollt auch eine **Notiz**.
+2. **«● Aufzeichnung starten»** drücken. Daneben laufen Zeit und Anzahl Zeilen mit.
+3. Testen. Alle Messungen, Ereignisse vom Feather, Stufenwechsel und Knopfdrücke werden mitgeschrieben.
+4. **«■ Stoppen und speichern»** drücken. Beim ersten Mal den Ordner **`messungen/`** im Repo wählen.
+   Die Datei landet dann in `messungen/flex/`, z. B. `2026-11-27_15-10_stufe4_Ueberstrecken-Sam.csv`.
+5. Auf GitHub: Commit + Push.
+
+Nach 30 Minuten stoppt und speichert das GUI von selbst. Klappt das Speichern im Ordner nicht, wird die Datei heruntergeladen.
+Dateiformat, Spalten und Auswertung mit Excel oder Python: `messungen/README.md`.
+
 ## Technik (für Neugierige)
 
 Der Feather schickt Textzeilen mit 115200 Baud:
@@ -53,5 +77,7 @@ Der Feather schickt Textzeilen mit 115200 Baud:
 - `G,<grenzwert x10>,<hysterese x10>,<motorstärke>`: Einstellungen, nach dem Start und beim Verbinden
 - `D,<zeit ms>,<adc>,<widerstand Ohm>,<abweichung x10>,<motor 0/1>,<zustand 0-4>`: 50 Mal pro Sekunde
 - `E,<text>`: Ereignisse
+- `S,<stufe 1-4>`: nur im Stufen-Test. Dort ist das 5. Feld der D-Zeile «zu weit» (Alarm) statt «Motor».
+  Das GUI schickt `1` bis `4` zum Wechseln der Stufe.
 
 Kaputte oder unbekannte Zeilen ignoriert das GUI einfach.

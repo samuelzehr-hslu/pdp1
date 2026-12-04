@@ -12,6 +12,7 @@ JointSense: tragbares Assistenzsystem, das die Überstreckung des Ellbogens erke
 - **Nicht committen oder pushen**, ausser das Team fordert es ausdrücklich auf.
 - **Nie aufs Board hochladen und den seriellen Port nicht belegen, ohne vorher zu fragen.** Das Board ist ein physisches Gerät, andere Teammitglieder testen damit.
 - Messdaten, Logs und Experimente gehören in `scratch/` (gitignored), nicht ins Repo.
+  **Ausnahme:** Aufzeichnungen aus den Stufen-GUIs (Knopf «Aufzeichnung starten») gehören nach `messungen/imu/` bzw. `messungen/flex/` und kommen auf GitHub (Anleitung: `messungen/README.md`).
 - Persönliche Einstellungen (COM-Port, Pfad zu `arduino-cli`, Board Uno oder Nano) stehen in `CLAUDE.local.md` (nicht eingecheckt).
 
 ## Arbeitsweise mit Agenten (Pflicht)
@@ -94,6 +95,8 @@ Aufbau von Prototyp 1 (`jointsense/`):
 - `jointsense/diagram.json`: Schaltung für die Wokwi-Simulation.
 - Schalter `GUI_MODUS` oben in `jointsense.ino` (REQ-006): `1` = Datenzeilen für das Live-GUI (115200 Baud, Einstellung im Repo), `0` = Texte für den Seriellen Monitor (9600 Baud).
 - `tools/gui/jointsense_live.html`: Live-GUI im Browser (Chrome/Edge), Anleitung in `tools/gui/README.md`.
+- `tools/flex_stufen/`: Stufen-Test für Prototyp 2 (Sensor → Grenzwert → Taste + LED → Motor), Stufe im GUI `tools/gui_flex/` wählbar. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). Enthält eine Kopie von `jointsense_flex/pins.h`, die bei Kabeländerungen mitgezogen werden muss.
+- `tools/imu_stufen/`: Stufen-Test für das IMU-Konzept auf dem Feather RP2040 (IMU 1 → IMU 2 → Grenzwert → Taste + LED → Motor über DRV2605L), GUI in `tools/gui_imu_stufen/`. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). Taste, LED und DRV2605L sind eine Kopie von `jointsense_flex/pins.h`; die IMU-Verdrahtung am Feather steht noch nicht in der README.
 
 Das Signalverarbeitungs-Konzept (Abtastrate, Sensorfusion, Entprellung, Einmessen, Drift) steht in der README unter «Software».
 
@@ -110,6 +113,8 @@ Dokumentation und Tests liegen in `docs/`:
 | `docs/tech-stack.md` | Werkzeuge und Bibliotheken mit fester Version |
 | `docs/bedrohungen.md` | Bedrohungsliste (Cybersecurity und Ausfälle) |
 | `docs/offene-hinweise.md` | Hinweise aus Testberichten, die noch niemand erledigt hat |
+
+Aufzeichnungen aus den Stufen-GUIs liegen nicht in `docs/`, sondern in `messungen/imu/` und `messungen/flex/` (CSV, Format in `messungen/README.md`).
 
 ## Kompilieren und Hochladen
 
