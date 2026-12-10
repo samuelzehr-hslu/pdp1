@@ -12,6 +12,7 @@ const int PIN_MOTOR_PWM = 9;   // D9 (PWM) -> Treiber IN1
 const int PIN_MOTOR_IN2 = 8;   // D8 -> Treiber IN2 (im Code dauerhaft LOW)
 
 // --- IMUs (gemeinsamer I2C-Bus) ---
+// Typ: zwei MPU6050 (Team-Entscheid vom 2026-12-10).
 // SDA = A4 und SCL = A5 beim Uno/Nano. Die Pins nutzt die Bibliothek Wire automatisch,
 // wir müssen sie nicht selbst setzen.
 const int IMU1_ADRESSE = 0x68; // Oberarm, AD0 an GND
@@ -25,8 +26,6 @@ const int PIN_TASTER = 2;      // D2 -> Taste -> GND (interner Pull-up, gedrück
 // TODO: Pin für die Status-LED festlegen und in der README-Verdrahtung eintragen
 
 // --- Offene Fragen an das Team ---
-// TODO: IMU-Typ festlegen. Die Adressen 0x68/0x69 (über AD0) passen zu MPU6050/MPU6500,
-//       nicht zum BNO085 (dieser hat die Adressen 0x4A/0x4B).
 // TODO: Motortreiber-Typ festlegen.
 
 #endif

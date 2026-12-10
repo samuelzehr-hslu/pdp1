@@ -11,6 +11,31 @@ Personen mit hyperlaxen bzw. überstreckbaren Gelenken nehmen eine Überstreckun
 
 **Systemabgrenzung:** keine medizinische Diagnose oder Therapie, kein mechanisches Verhindern der Überstreckung, kein Nachweis eines Langzeit-Trainingseffekts.
 
+## Aktueller Stand (10.12.2026)
+
+| Teil | Stand | Als Nächstes |
+|---|---|---|
+| **Prototyp 2** (Flex-Sensor, Feather RP2040) | Firmware mit Schutz gegen Rattern ([REQ-009](docs/anforderungen/REQ-009.md)), am PC getestet | Nachtest am Gerät. Knapp an der Grenze kann der Motor noch pulsieren |
+| **Prototyp 1** (2 IMUs, Arduino Uno) | Firmware vorhanden. Abgenommen ist erst REQ-001 | Tests am Gerät |
+| **IMUs auf dem Feather** (Endziel: alles auf dem Feather) | Stufen-Test bis Stufe 8 mit der Logik der Firmware, am PC simuliert. Noch keine eigene Firmware | Stufen am Gerät testen, dann Firmware übertragen |
+
+Was sonst noch offen ist: [`docs/offene-hinweise.md`](docs/offene-hinweise.md).
+
+## Ordner im Repo
+
+| Ordner | Was ist drin |
+|---|---|
+| `jointsense/` | Firmware Prototyp 1 (2 IMUs, Uno / Nano) |
+| `jointsense_flex/` | Firmware Prototyp 2 (Flex-Sensor, Feather) |
+| `tools/flex_stufen/` | Flex-Hardware Schritt für Schritt testen ([Anleitung](tools/flex_stufen/README.md)) |
+| `tools/gui_flex/` | Live-Anzeige im Browser für den Flex-Sensor ([Anleitung](tools/gui_flex/README.md)) |
+| `tools/imu_stufen/` | IMUs auf dem Feather Schritt für Schritt testen ([Anleitung](tools/imu_stufen/README.md), dort steht auch die vorläufige Verdrahtung) |
+| `tools/imu_stufen_uno/` | Derselbe IMU-Test für den Uno / Nano ([Anleitung](tools/imu_stufen_uno/README.md)) |
+| `tools/gui_imu_stufen/` | Live-Anzeige im Browser für die beiden IMU-Tests ([Anleitung](tools/gui_imu_stufen/README.md)) |
+| `tools/gui/` | Live-Anzeige für die Firmware von Prototyp 1 ([Anleitung](tools/gui/README.md)) |
+| `messungen/` | Aufzeichnungen aus den Live-Anzeigen ([Anleitung](messungen/README.md)) |
+| `docs/` | Anforderungen, Tests, Testberichte |
+
 ## Hardware
 
 Es gibt **zwei Sensorik-Konzepte**, die parallel gebaut und verglichen werden:
@@ -25,9 +50,9 @@ Es gibt **zwei Sensorik-Konzepte**, die parallel gebaut und verglichen werden:
 | Komponente | Typ | Funktion |
 |---|---|---|
 | Mikrocontroller | Arduino Uno / Nano | Winkelberechnung, Grenzwertlogik |
-| IMU 1 (Oberarm) | --- | Lage Oberarm |
-| IMU 2 (Unterarm) | --- | Lage Unterarm |
-| Motortreiber | --- | Ansteuerung Motor |
+| IMU 1 (Oberarm) | MPU6050 (Beschleunigung + Gyroskop) | Lage Oberarm |
+| IMU 2 (Unterarm) | MPU6050 | Lage Unterarm |
+| Motortreiber | Typ noch offen | Ansteuerung Motor |
 | Aktor | ERM-Coin-Vibrationsmotor| Haptisches Feedback |
 | Versorgung | USB / Powerbank | Stromversorgung Prototyp |
 
@@ -77,17 +102,18 @@ Einzige Wahrheit für `jointsense_flex/pins.h`.
 ### Signalverarbeitung (Konzept)
 
 - Abtastrate: 50–100 Hz (Anforderung: ≥ 25 Hz)
-- Sensorfusion: Komplementärfilter bzw. integrierte Fusion (BNO085). Beschleunigung **und** Gyroskop, damit Drehungen (Unterarm, Schulter, Schwenken) den Ellbogenwinkel nicht verfälschen (REQ-002)
+- Sensorfusion: im eigenen Code, denn die MPU6050 liefert nur Rohwerte. Beschleunigung **und** Gyroskop, damit Drehungen (Unterarm, Schulter, Schwenken) den Ellbogenwinkel nicht verfälschen (REQ-002)
 - Entprellung: 50–100 ms gegen Fehlalarme, plus kleine Hysterese gegen Flattern an der Grenze
 - Einmessen (REQ-005): Referenz = Mittelwert über 2 s ruhige Zeit am Stück (Wackeln zählt neu, kein Abbruch). Danach Arm frei bewegen: beugen (Scharnier-Achse), Oberarm in zwei Richtungen bewegen (Achse der Oberarm-IMU), Hand drehen (Knochenachse des Unterarms), in beliebiger Reihenfolge. Das Gerät sammelt, bis alle Werte genügen und die Achsen eindeutig sind, und zeigt den Fortschritt im GUI bzw. im Seriellen Monitor. Jeder Teil höchstens 30 s, im Zweifel weiter sammeln oder Abbruch statt Raten
 - Drift: Das Gerät korrigiert die Gyro-Drift im Betrieb selbst (Ruhe erkennen, Gelenkachse als Zusatzbedingung, Seel et al., 2014). Die Referenz (0°) wird dabei nie automatisch verändert. Ziel: 10 min ± 2° ohne Neu-Einmessen
 
-### Prototyp 2: Signalverarbeitung (Flex, REQ-008)
+### Prototyp 2: Signalverarbeitung (Flex, REQ-008 und REQ-009)
 
 - Abtastrate 50 Hz, 12 Bit. Widerstand aus dem Spannungsteiler: `R_flex = 22000 × (4095 / adc − 1)`
 - Der Sensor ist auf der Rückseite **vorgebogen**: Überstreckung = weniger Biegung = kleinerer Widerstand
 - Einmessen mit **einem Punkt**: Arm gestreckt, 2 s ruhig (höchstens 30 s). Gemessen wird die **Abweichung in Prozent** vom eingemessenen Widerstand, nicht in Grad (Team-Entscheid)
-- Grenzwert 0–20 % (Vorgabe 5 %), Entprellung 80 ms, Hysterese 1 Prozentpunkt
+- Grenzwert 0–20 % (Vorgabe 5 %), Entprellung 80 ms, Hysterese 2 Prozentpunkte
+- Gegen Rattern (REQ-009): Der Motor vibriert mindestens 500 ms und geht erst aus, wenn die Abweichung 200 ms am Stück unter Grenzwert − 2 liegt. Bei einem Fehler oder beim Einmessen geht er sofort aus
 - Sensor-Ausfall (ADC unter 100 oder über 3995): Motor aus, LED blinkt schnell
 - Eigenes Live-GUI: `tools/gui_flex/jointsense_flex_live.html`
 
@@ -112,13 +138,13 @@ Die Pin-Nummern stehen nur in `jointsense/pins.h` (Prototyp 2: `jointsense_flex/
 ## Bedienung
 
 1. **Anlegen:** Sleeve über den Ellbogen ziehen, Markierung auf Gelenkmitte ausrichten.
-2. **Einschalten:** Taste lang drücken, Status-LED zeigt «aktiv».
+2. **Einschalten:** Strom anschliessen, das Gerät startet von selbst. (Geplant, noch nicht umgesetzt: Taste lang drücken, Status-LED zeigt «aktiv».)
 3. **Einmessen:** Im Stehen den Arm entspannt gestreckt locker nach unten hängen lassen, Taste kurz drücken (oder Enter im Seriellen Monitor bzw. Knopf «Einmessen» im GUI) und still halten, bis das Gerät 2 s Ruhe gemessen hat (Vibrationsstoss 300 ms). Nochmals bestätigen, dann den Arm frei bewegen, **eine Bewegung nach der anderen** (Reihenfolge egal): ein paar Mal beugen und strecken, den Oberarm in einem kleinen Kreis bewegen, die Hand hin und zurück drehen (dabei Oberarm ruhig halten). Alles gleichzeitig zählt nicht. Das GUI zeigt den Fortschritt (im Text-Modus der Serielle Monitor: `Beugung 41/30 OK  Oberarm 9/15  Hand 22/45  Achse 60%`). Ist alles OK: Bestätigungsvibration. Nach dem Einschalten muss einmal eingemessen werden (kein automatisches Einmessen).
 4. **Training:** Solange der Winkel im zulässigen Bereich bleibt, passiert nichts.
 5. **Überstreckung:** Motor vibriert, bis das Gelenk zurückgeführt wird.
-6. **Beenden:** Taste lang drücken; Elektronikmodul zum Waschen entnehmen.
+6. **Beenden:** Strom trennen, Elektronikmodul zum Waschen entnehmen. (Geplant, noch nicht umgesetzt: Ausschalten per langem Tastendruck.)
 
-**Prototyp 2 (Flex):** Einmessen ist kürzer: Arm entspannt gestreckt halten, Taste kurz drücken (oder Enter bzw. Knopf «Einmessen» im GUI), 2 s still halten, fertig (Vibrationsstoss 300 ms). Kein freies Bewegen. Status-LED: dauernd an = bereit, langsam blinkend = keine Referenz / Einmessen, schnell blinkend = Fehler. Ein- und Ausschalten per langem Tastendruck gibt es noch nicht.
+**Prototyp 2 (Flex):** Einmessen ist kürzer: Arm entspannt gestreckt halten, Taste kurz drücken (oder Enter bzw. Knopf «Einmessen» im GUI), 2 s still halten, fertig (Vibrationsstoss 300 ms). Kein freies Bewegen. Bei Überstreckung vibriert der Motor mindestens eine halbe Sekunde. Status-LED: dauernd an = bereit, langsam blinkend = keine Referenz / Einmessen, schnell blinkend = Fehler. Ein- und Ausschalten per langem Tastendruck gibt es noch nicht.
 
 ## Zentrale quantitative Anforderungen
 

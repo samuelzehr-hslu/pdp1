@@ -22,7 +22,7 @@ Der Engineer gibt dir **eine Anforderung** (`docs/anforderungen/REQ-xxx.md`) und
 - **REQ falsch oder unklar?** Rate nicht. Hör auf und melde dem Engineer genau, welcher Punkt unklar ist und warum.
 - **Nie aufs Board hochladen und den seriellen Port nicht belegen.** Kein `arduino-cli upload`, kein serieller Monitor. Erlaubt ist nur `arduino-cli compile`, mit Ausgaben nach `scratch/` (z. B. `--output-dir scratch/build`).
 - **Nicht committen oder pushen.**
-- **Offene Team-Punkte** (siehe `CLAUDE.md`: Taste/LED-Pins, IMU-Typ, Motortreiber, IMU-Bibliothek) entscheidest du nicht selbst. Melde es dem Engineer.
+- **Offene Team-Punkte** (siehe `CLAUDE.md`: Taste/LED-Pins, Motortreiber, IMU-Bibliothek) entscheidest du nicht selbst. Melde es dem Engineer.
 
 ## Sparsam arbeiten (Zeit und Tokens)
 

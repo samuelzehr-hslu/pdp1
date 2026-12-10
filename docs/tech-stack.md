@@ -13,7 +13,7 @@ Regeln:
 | Teil | Typ | Bemerkung |
 |---|---|---|
 | Board | Arduino Uno oder Nano (ATmega328P) | 2 KB RAM, 32 KB Flash |
-| IMUs | `TODO` (Team) | README nennt BNO085, Adressen `0x68`/`0x69` passen aber zu MPU6050/MPU6500 |
+| IMUs | 2 × MPU6050 | Team-Entscheid 2026-12-10. Adressen `0x68` (Oberarm) und `0x69` (Unterarm) |
 | Motortreiber | `TODO` (Team) | |
 
 ## Bauen (Firmware)
@@ -39,7 +39,7 @@ arduino-cli compile --fqbn arduino:avr:uno --warnings all --output-dir scratch/b
 
 ## Einstellungen im Code (keine Bibliothek, nur Register der IMU und des Busses)
 
-Eingeführt mit REQ-002, nach dem Refactoring (REQ-007) unverändert. Der Code spricht die IMUs wie einen MPU6050 an (der IMU-Typ ist weiterhin ein offener Team-Punkt). Nur die Sensor-Funktionen in `jointsense.ino` kennen den Chip.
+Eingeführt mit REQ-002, nach dem Refactoring (REQ-007) unverändert. Die IMUs sind MPU6050. Nur die Sensor-Funktionen in `jointsense.ino` kennen den Chip.
 
 | Einstellung | Wert | Grund |
 |---|---|---|
@@ -81,10 +81,10 @@ Eigener Ordner `jointsense_flex/`, eigenes GUI `tools/gui_flex/`. Prototyp 1 ble
 | Watchdog | `rp2040.wdt_begin(500)` aus dem Board-Paket | AK-12, B-9 |
 | ADC | `analogReadResolution(12)`, 4 Messungen pro Zyklus gemittelt | AK-1, glättet Rauschen und kleine Sprünge des RP2040-ADC |
 | Serial | 115200 Baud (beide Modi), Zeilen werden nur geschickt, wenn im USB-Puffer (256 Byte) Platz ist | AK-14. Liest der PC nicht mit, bleibt das Programm nicht hängen (B-3) |
-| Flash, `GUI_MODUS 1` (Standard) | 63668 Byte von 8384512 Byte (unter 1 %) | gemessen mit `arduino-cli 1.5.1`, Board-Paket 6.4.0 |
-| RAM (globale Variablen), `GUI_MODUS 1` | 9316 Byte von 262144 Byte (3 %) | der grösste Teil gehört dem Board-Paket (USB, Serial) |
-| Flash, `GUI_MODUS 0` (Text) | 63852 Byte von 8384512 Byte (unter 1 %) | |
-| RAM, `GUI_MODUS 0` | 9316 Byte von 262144 Byte (3 %) | |
+| Flash, `GUI_MODUS 1` (Standard) | 63748 Byte von 8384512 Byte (unter 1 %) | gemessen mit `arduino-cli 1.5.1`, Board-Paket 6.4.0, Stand REQ-009 |
+| RAM (globale Variablen), `GUI_MODUS 1` | 9328 Byte von 262144 Byte (3 %) | der grösste Teil gehört dem Board-Paket (USB, Serial) |
+| Flash, `GUI_MODUS 0` (Text) | 63932 Byte von 8384512 Byte (unter 1 %) | |
+| RAM, `GUI_MODUS 0` | 9328 Byte von 262144 Byte (3 %) | |
 
 Kompilier-Befehl (lädt nichts hoch):
 

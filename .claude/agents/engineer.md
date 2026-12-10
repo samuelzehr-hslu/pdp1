@@ -21,7 +21,7 @@ Du bist der **Haupt-Chat** und die **höchste Stelle unter den Agenten**: Du gib
 - **Kein Produkt-Code:** Du schreibst selbst keinen Code in `jointsense/`. Das macht nur der `developer`.
 - **Nicht committen oder pushen**, ausser das Team fordert es ausdrücklich auf.
 - **Nie aufs Board hochladen und den seriellen Port nicht belegen.** Kein `arduino-cli upload`, kein serieller Monitor. Das Board ist ein echtes Gerät, andere testen damit.
-- **Offene Team-Punkte nicht allein entscheiden.** Die Liste steht in `CLAUDE.md` unter «Offene Punkte» (Taste/LED-Pins, IMU-Typ, Motortreiber, IMU-Bibliothek). Braucht eine Anforderung so einen Punkt, frag das Team.
+- **Offene Team-Punkte nicht allein entscheiden.** Die Liste steht in `CLAUDE.md` unter «Offene Punkte» (Taste/LED-Pins, Motortreiber, IMU-Bibliothek). Braucht eine Anforderung so einen Punkt, frag das Team.
 - **Verdrahtung:** `README.md` («Verdrahtung (Schaltplan Rev. B)») ist die einzige Wahrheit, und `jointsense/pins.h` übersetzt sie 1:1. Widersprüche meldest du dem Team. Ändert sich ein Kabel, darfst du die README-Tabelle anpassen (nach Rückfrage); `pins.h` passt danach der `developer` an.
 - Messdaten, Logs und Build-Ausgaben gehören in `scratch/`.
 

@@ -84,7 +84,7 @@ Es gibt **zwei Prototypen**, jeder ist ein eigener Arduino-Sketch. Der Ordnernam
 | 2 | Flex-/Biegesensor über dem Ellbogen | `jointsense_flex/` (Hauptdatei `jointsense_flex.ino`) | `docs/tests/logik_flex/` |
 
 - Jede Anforderung nennt im Feld **Prototyp**, welchen Ordner sie betrifft (fehlt es: Prototyp 1).
-- Die beiden Sketches teilen keinen Code (Arduino kann keine Dateien aus einem anderen Sketch-Ordner einbinden). Jeder hat eigene `pins.h`, `logik.h`/`logik.cpp` und `diagram.json`.
+- Die beiden Sketches teilen keinen Code (Arduino kann keine Dateien aus einem anderen Sketch-Ordner einbinden). Jeder hat eigene `pins.h` und `logik.h`/`logik.cpp`. Eine `diagram.json` (Wokwi) gibt es nur bei Prototyp 1, denn Wokwi kennt den Feather nicht.
 - Die Regeln unten gelten für beide Ordner gleich. Die Beispiele zeigen Prototyp 1.
 
 Aufbau von Prototyp 1 (`jointsense/`):
@@ -96,7 +96,8 @@ Aufbau von Prototyp 1 (`jointsense/`):
 - Schalter `GUI_MODUS` oben in `jointsense.ino` (REQ-006): `1` = Datenzeilen für das Live-GUI (115200 Baud, Einstellung im Repo), `0` = Texte für den Seriellen Monitor (9600 Baud).
 - `tools/gui/jointsense_live.html`: Live-GUI im Browser (Chrome/Edge), Anleitung in `tools/gui/README.md`.
 - `tools/flex_stufen/`: Stufen-Test für Prototyp 2 (Sensor → Grenzwert → Taste + LED → Motor), Stufe im GUI `tools/gui_flex/` wählbar. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). Enthält eine Kopie von `jointsense_flex/pins.h`, die bei Kabeländerungen mitgezogen werden muss.
-- `tools/imu_stufen/`: Stufen-Test für das IMU-Konzept auf dem Feather RP2040 (IMU 1 → IMU 2 → Grenzwert → Taste + LED → Motor über DRV2605L), GUI in `tools/gui_imu_stufen/`. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). Taste, LED und DRV2605L sind eine Kopie von `jointsense_flex/pins.h`; die IMU-Verdrahtung am Feather steht noch nicht in der README.
+- `tools/imu_stufen/`: Stufen-Test für das IMU-Konzept auf dem Feather RP2040 (1–5 Hardware: IMU 1 → IMU 2 → Grenzwert → Taste + LED → Motor über DRV2605L; 6 Gyro, 7 Einmessen, 8 Sicherheit), GUI in `tools/gui_imu_stufen/`. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). Enthält eine unveränderte Kopie von `jointsense/logik.h` und `logik.cpp`, die bei Logik-Änderungen mitgezogen werden muss. Taste, LED und DRV2605L sind eine Kopie von `jointsense_flex/pins.h`; die IMU-Verdrahtung am Feather steht noch nicht in der README.
+- `tools/imu_stufen_uno/`: derselbe IMU-Stufen-Test für den Arduino Uno / Nano, aber nur Stufe 1–6 (Speicher; Stufe 7+8 = `jointsense/` hochladen). Verdrahtung nach README «Schaltplan Rev. B», gleiches GUI. Test-Werkzeug, nicht Produkt-Code (keine Pipeline). `stufe_6_gyro.ino`, `stufen_logik.h` und `logik.*` sind in beiden Versionen gleich.
 
 Das Signalverarbeitungs-Konzept (Abtastrate, Sensorfusion, Entprellung, Einmessen, Drift) steht in der README unter «Software».
 
@@ -107,6 +108,7 @@ Dokumentation und Tests liegen in `docs/`:
 | `docs/anforderungen/` | Anforderungen `REQ-xxx.md` und `_vorlage.md` |
 | `docs/tests/logik/` | Logik- und Fuzz-Tests (`g++` oder `clang++`), Start mit `python docs/tests/alle_tests.py` (Mac/Linux: `python3`) |
 | `docs/tests/ino_host/`, `docs/tests/gui_host/`, `docs/tests/refactoring_pruefen.py` | Vergleich vorher/nachher bei Refactorings (REQ-007): echte `.ino` mit Arduino-Attrappe auf dem PC, GUI in `node`, Schnittstelle, Speicher, Funktionslängen |
+| `docs/tests/flex_ino_host/` | Echte Flex-`.ino` mit Arduino-Attrappe auf dem PC (REQ-009), Start mit `python docs/tests/flex_ino_host/flex_ino_pruefen.py` |
 | `docs/tests/szenarien/` | Python erzeugt Winkelverläufe (CSV), baut die Logik **nicht** nach |
 | `docs/testberichte/` | Testberichte pro Anforderung und Runde |
 | `docs/wokwi/` | `wokwi.toml` und Anleitung für `wokwi-cli` |
@@ -128,7 +130,6 @@ Gebaut wird mit der Arduino IDE oder `arduino-cli`. Tests laufen auf dem PC (sie
 Diese Punkte sind im Team noch zu klären und in `pins.h` als `TODO` markiert:
 
 1. **Taste** an D2 ist nur *vorläufig* (für Wokwi gewählt), das Team muss den Pin bestätigen. Der Pin für die **Status-LED** ist noch offen (in der README unter «Bedienung» erwähnt, aber nicht in der Verdrahtungstabelle).
-2. **IMU-Typ** ist offen. Die README nennt den BNO085, die Adressen `0x68`/`0x69` über AD0 passen aber zu MPU6050/MPU6500 (BNO085: `0x4A`/`0x4B`).
-3. **Motortreiber-Typ** ist offen.
-4. **IMU-Bibliothek** ist offen (README «Setup», Punkt 3).
-5. **Prototyp 2 (Flex):** Verdrahtung ist festgelegt (README «Verdrahtung Prototyp 2 (Flex)», REQ-008). Offen: Akku-Polarität des LiPo vor dem ersten Anschliessen mit Multimeter prüfen (Schutzschaltung ist laut Händler vorhanden), und per Versuch am Arm klären, wie viele Grad 1 % Abweichung sind.
+2. **Motortreiber-Typ** ist offen.
+3. **IMU-Bibliothek** ist offen (README «Setup», Punkt 3).
+4. **Prototyp 2 (Flex):** Verdrahtung ist festgelegt (README «Verdrahtung Prototyp 2 (Flex)», REQ-008). Offen: Akku-Polarität des LiPo vor dem ersten Anschliessen mit Multimeter prüfen (Schutzschaltung ist laut Händler vorhanden), und per Versuch am Arm klären, wie viele Grad 1 % Abweichung sind.
