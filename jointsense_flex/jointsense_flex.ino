@@ -12,8 +12,9 @@
 //      und ruhig halten. Der Mittelwert ist die Referenz. Danach vibriert der Motor 300 ms.
 //      Nach dem Einschalten gibt es KEINE Referenz (kein automatisches Einmessen).
 //   4. Abweichung in Prozent = (Referenz - Widerstand) / Referenz x 100. Positiv = Überstreckung.
-//      Liegt sie länger als 80 ms über dem Grenzwert, vibriert der Motor, bis sie wieder
-//      1 Prozentpunkt unter dem Grenzwert ist.
+//      Liegt sie länger als 80 ms über dem Grenzwert, vibriert der Motor.
+//      Er vibriert mindestens 500 ms und geht erst aus, wenn die Abweichung 200 ms lang
+//      mehr als 2 Prozentpunkte unter dem Grenzwert ist (kein Rattern, REQ-009).
 //   5. Sicherheit: 3 ungültige Messwerte in Folge = Sensor-Ausfall -> Motor aus.
 //      Antwortet der Motortreiber nicht -> Motor-Ausfall melden, Messen läuft weiter.
 //      Watchdog: hängt das Programm länger als 500 ms, startet der Feather neu.
@@ -44,8 +45,10 @@
 #define GUI_MODUS 1
 
 const float GRENZWERT_PROZENT = 5.0f;   // Grenzwert 0 bis 20 %, ganze Prozent (AK-7)
-const float HYSTERESE_PROZENT = 1.0f;   // Motor aus erst unter Grenzwert - 1 Prozentpunkt (AK-8)
+const float HYSTERESE_PROZENT = 2.0f;   // Motor aus erst unter Grenzwert - 2 Prozentpunkte (REQ-009)
 const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein (AK-8)
+const uint32_t MINDEST_AN_MS = 500;     // so lange vibriert der Motor mindestens (REQ-009)
+const uint32_t AUS_ENTPRELL_MS = 200;   // so lange muss die Abweichung zurück sein, bis er ausgeht (REQ-009)
 const uint8_t MOTOR_STAERKE = 100;      // Stärke der Vibration 0 bis 127 (AK-11)
 
 // Feste Werte (nur ändern, wenn die Anforderung es sagt)
@@ -192,11 +195,13 @@ void messZyklus(uint32_t jetzt) {
     abweichung = abweichungProzent(widerstand, referenzOhm);
   }
 
-  // Grenzwert mit Entprellung und Hysterese (AK-8, AK-9). Sonst Zustand zurücksetzen (Motor aus).
+  // Grenzwert mit Entprellung, Hysterese und Mindestdauer (REQ-008, REQ-009).
+  // Bei jedem Fehler den Zustand zurücksetzen: Motor sofort aus, ohne die Mindestdauer
+  // abzuwarten. Danach beginnt alles von vorne (REQ-009 AK-5).
   bool zuWeit = false;
-  if (gueltig && referenzDa && !einmessenLaeuft && !sensorAusgefallen) {
+  if (gueltig && referenzDa && !einmessenLaeuft && !sensorAusgefallen && !motorAusgefallen) {
     zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt, grenzwert,
-                              HYSTERESE_PROZENT, ENTPRELL_MS);
+                              HYSTERESE_PROZENT, ENTPRELL_MS, MINDEST_AN_MS, AUS_ENTPRELL_MS);
   } else {
     grenzwertZustand = GrenzwertZustand{};
   }
@@ -333,6 +338,7 @@ void motorFehlerZaehlen(bool geklappt) {
   }
   if (motorFehlerZaehler >= MOTOR_FEHLER_IN_FOLGE && !motorAusgefallen) {
     motorAusgefallen = true;
+    grenzwertZustand = GrenzwertZustand{};  // laufende Warnung beenden (REQ-009 AK-5)
     ereignisSenden("Motor-Ausfall - DRV2605L antwortet nicht");
   }
 }

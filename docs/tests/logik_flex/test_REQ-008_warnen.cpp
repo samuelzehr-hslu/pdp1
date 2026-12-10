@@ -1,5 +1,5 @@
 // test_REQ-008_warnen.cpp  (Prototyp 2 Flex)
-// Prüft aus REQ-008: AK-7 (Grenzwert begrenzen), AK-8 (Entprellung 80 ms, Hysterese 1 Prozentpunkt, Latenz),
+// Prüft aus REQ-008: AK-7 (Grenzwert begrenzen), AK-8 (Entprellung 80 ms, Hysterese, Latenz; Ausschalten seit REQ-009),
 // AK-9 (kurze Überschreitung), AK-10 (ohne Referenz keine Warnung), AK-4/AK-5/AK-10 (motorSollAn),
 // dazu Physik-Annahmen der REQ (Rauschen +-10 ADC, Beugen/Strecken 2 Hz) und Fuzz.
 // Bedrohungen: B-2 (falsche Sensordaten), B-8 (Sensor fällt aus).
@@ -8,7 +8,8 @@
 // Regeln aus der REQ (nach Klärung 2026-11-17): "über dem Grenzwert" heisst echt grösser (>). Die Entprellung zählt ab
 // der ersten Messung über dem Grenzwert, der Motor geht bei der ersten Messung an, bei der seither >= 80 ms vergangen
 // sind (bei 20-ms-Zyklus also genau bei ms = 80). Eine Messung nicht über dem Grenzwert setzt die Entprellung zurück.
-// Ausschalten per Hysterese (Abweichung < Grenzwert - Hysterese) passiert sofort, in derselben Messung.
+// Ausschalten seit REQ-009: Hysterese 2 Prozentpunkte, Motor mindestens 500 ms an, und aus erst nach 200 ms am Stück
+// unter Grenzwert - Hysterese. Die Einzelheiten dazu prüft test_REQ-009_rattern.cpp.
 // NaN und unendlich lösen nie Alarm aus und schalten einen laufenden Motor aus.
 
 #include "test_hilfe.h"
@@ -23,15 +24,17 @@
 typedef std::function<float(uint32_t)> AbwFkt;   // Abweichung in Prozent zur Zeit "ms seit Start"
 
 static const float GRENZ = 5.0f;        // Vorgabe aus AK-7
-static const float HYST = 1.0f;         // AK-8
+static const float HYST = 2.0f;         // REQ-009 AK-2
 static const uint32_t ENTPRELL = 80;    // AK-8
+static const uint32_t MINDEST_AN = 500;    // REQ-009 AK-3
+static const uint32_t AUS_ENTPRELL = 200;  // REQ-009 AK-4
 
 // Spielt alle 20 ms; Eintrag i des Ergebnisses = Antwort beim Aufruf bei ms = 20 * i.
 static std::vector<bool> spielen(GrenzwertZustand& z, uint32_t t0, uint32_t dauerMs, const AbwFkt& f,
                                  float grenz, float hyst, uint32_t entprell) {
   std::vector<bool> v;
   for (uint32_t ms = 0; ms <= dauerMs; ms += 20) {
-    v.push_back(grenzwertPruefen(z, f(ms), t0 + ms, grenz, hyst, entprell));
+    v.push_back(grenzwertPruefen(z, f(ms), t0 + ms, grenz, hyst, entprell, MINDEST_AN, AUS_ENTPRELL));
   }
   return v;
 }
@@ -78,9 +81,11 @@ static bool zyklus(Geraet& g, int adc, uint32_t t, bool* ausfallOut) {
   bool gueltig = flexWertGueltig(adc);
   bool ausfall = ausfallAktualisieren(g.ausfall, gueltig);
   bool zuWeit = false;
-  if (gueltig) {
+  if (gueltig && !ausfall) {
     float abw = abweichungProzent(flexWiderstandOhm(adc), g.referenz);
-    zuWeit = grenzwertPruefen(g.grenze, abw, t, GRENZ, HYST, ENTPRELL);
+    zuWeit = grenzwertPruefen(g.grenze, abw, t, GRENZ, HYST, ENTPRELL, MINDEST_AN, AUS_ENTPRELL);
+  } else {
+    g.grenze = GrenzwertZustand{};   // REQ-009 AK-5: bei Fehlern alles von vorne
   }
   if (ausfallOut != nullptr) *ausfallOut = ausfall;
   return motorSollAn(ausfall, g.referenz > 0.0f, false, zuWeit);
@@ -194,22 +199,22 @@ int main() {
     pruefe(alleFalsch(v, 0, 3000), "AK-8: Zittern 5,4 / 4,6 % um den Grenzwert (Motor aus): Motor bleibt aus");
   }
 
-  // ---------------------------------------------------------------- AK-8: Hysterese
-  std::printf("AK-8: Motor bleibt an, bis die Abweichung unter Grenzwert - 1 Prozentpunkt fällt\n");
+  // ---------------------------------------------------------------- AK-8: Hysterese (Werte seit REQ-009)
+  std::printf("AK-8/REQ-009: Motor bleibt an, bis die Abweichung 200 ms lang unter Grenzwert - 2 Prozentpunkte ist\n");
   {
-    // 0..200 ms: 10 %, danach 4,5 % (zwischen 4 und 5), ab 1240: 3,5 % (unter 4), ab 1560: wieder 4,5 %, ab 2580: 5,5 %
+    // 0..200 ms: 10 %, danach 3,5 % (zwischen 3 und 5), ab 1240: 2,5 % (unter 3), ab 1560: wieder 4,5 %, ab 2580: 5,5 %
     AbwFkt f = [](uint32_t ms) -> float {
       if (ms <= 200) return 10.0f;
-      if (ms <= 1220) return 4.5f;
-      if (ms <= 1540) return 3.5f;
+      if (ms <= 1220) return 3.5f;
+      if (ms <= 1540) return 2.5f;
       if (ms <= 2560) return 4.5f;
       return 5.5f;
     };
     std::vector<bool> v = spielenStandard(10000, 3200, f);
     int an = ersteWahrAb(v, 0);
     pruefe(an == 80, "AK-8: Motor geht bei ms = 80 an");
-    pruefe(an >= 0 && alleWahr(v, an, 1220), "AK-8: bei 4,5 % (zwischen 4 und 5 %, Hysterese) bleibt der Motor an");
-    pruefe(alleFalsch(v, 1240, 2640), "AK-8: bei 3,5 % (unter 4 %) geht der Motor sofort (in derselben Messung) aus und bleibt aus, auch bei 4,5 % (kein Neustart in der Hysterese-Zone)");
+    pruefe(an >= 0 && alleWahr(v, an, 1420), "AK-8/REQ-009: bei 3,5 % (Hysterese) bleibt der Motor an, bei 2,5 % noch 200 ms lang");
+    pruefe(alleFalsch(v, 1440, 2640), "AK-8/REQ-009: 200 ms nach dem Fall auf 2,5 % ist er aus und bleibt aus, auch bei 4,5 % (kein Neustart in der Hysterese-Zone)");
     int wieder = ersteWahrAb(v, 2561);
     pruefe(wieder == 2580 + 80, "AK-8: bei 5,5 % geht er erst nach erneuter Entprellung wieder an (genau 80 ms später)");
   }
@@ -227,27 +232,27 @@ int main() {
                                   10.0f, 2.0f, 200);
     int an = ersteWahrAb(v, 0);
     pruefe(an == 200, "Parameter: Entprellung 200 ms und Grenzwert 10 % werden benutzt (an bei ms = 200)");
-    pruefe(an >= 0 && alleWahr(v, an, 1980), "Parameter: bei 9 % (über 10 - 2 = 8 %) bleibt der Motor an");
-    pruefe(alleFalsch(v, 2000, 2600), "Parameter: bei 7,5 % (unter 8 %) geht der Motor sofort aus");
+    pruefe(an >= 0 && alleWahr(v, an, 2180), "Parameter: bei 9 % (über 10 - 2 = 8 %) bleibt der Motor an");
+    pruefe(alleFalsch(v, 2200, 2600), "Parameter: bei 7,5 % (unter 8 %) geht der Motor nach 200 ms aus");
   }
   {
     // Grenzwert 0 %
     GrenzwertZustand z{};
     std::vector<bool> v = spielen(z, 100, 1600,
-                                  [](uint32_t ms) -> float { return ms < 500 ? 0.5f : (ms < 1000 ? -0.5f : -2.0f); },
-                                  0.0f, 1.0f, 80);
+                                  [](uint32_t ms) -> float { return ms < 500 ? 0.5f : (ms < 1000 ? -1.5f : -3.0f); },
+                                  0.0f, 2.0f, 80);
     int an = ersteWahrAb(v, 0);
     pruefe(an == 80, "AK-7: Grenzwert 0 %: schon 0,5 % löst bei ms = 80 aus");
-    pruefe(an >= 0 && alleWahr(v, an, 980), "AK-7/AK-8: Grenzwert 0 %: bei -0,5 % (über -1 %) bleibt der Motor an");
-    pruefe(alleFalsch(v, 1000, 1600), "AK-7/AK-8: Grenzwert 0 %: bei -2 % geht der Motor sofort aus");
+    pruefe(an >= 0 && alleWahr(v, an, 1180), "AK-7/AK-8: Grenzwert 0 %: bei -1,5 % (über -2 %) bleibt der Motor an");
+    pruefe(alleFalsch(v, 1200, 1600), "AK-7/AK-8: Grenzwert 0 %: bei -3 % geht der Motor nach 200 ms aus");
   }
   {
     // Grenzwert 20 %
     GrenzwertZustand z{};
-    std::vector<bool> v = spielen(z, 100, 1000, [](uint32_t) -> float { return 19.5f; }, 20.0f, 1.0f, 80);
+    std::vector<bool> v = spielen(z, 100, 1000, [](uint32_t) -> float { return 19.5f; }, 20.0f, 2.0f, 80);
     pruefe(alleFalsch(v, 0, 1000), "AK-7: Grenzwert 20 %: 19,5 % löst nicht aus");
     GrenzwertZustand z2{};
-    std::vector<bool> v2 = spielen(z2, 100, 1000, [](uint32_t) -> float { return 20.5f; }, 20.0f, 1.0f, 80);
+    std::vector<bool> v2 = spielen(z2, 100, 1000, [](uint32_t) -> float { return 20.5f; }, 20.0f, 2.0f, 80);
     int an = ersteWahrAb(v2, 0);
     pruefe(an == 80, "AK-7: Grenzwert 20 %: 20,5 % löst bei ms = 80 aus");
   }
@@ -305,7 +310,7 @@ int main() {
     for (int lauf = 0; lauf < 500000; lauf++) {
       float abw = (std::rand() % 3 == 0) ? seltsam[std::rand() % n] : static_cast<float>(zufall(-50.0, 100.0));
       t += static_cast<uint32_t>(zufallInt(0, 200));
-      grenzwertPruefen(z, abw, t, GRENZ, HYST, ENTPRELL);
+      grenzwertPruefen(z, abw, t, GRENZ, HYST, ENTPRELL, MINDEST_AN, AUS_ENTPRELL);
     }
     pruefe(true, "Fuzz: 500000 Zufallsaufrufe (mit NaN, unendlich, Zeitüberlauf): kein Absturz");
   }
@@ -319,7 +324,8 @@ int main() {
     for (int lauf = 0; lauf < 200000; lauf++) {
       float abw = static_cast<float>(zufall(-30.0, 60.0));
       t += static_cast<uint32_t>(zufallInt(0, 100));
-      grenzwertPruefen(z, abw, t, grenzen[std::rand() % 9], hysteresen[std::rand() % 6], entprell[std::rand() % 5]);
+      grenzwertPruefen(z, abw, t, grenzen[std::rand() % 9], hysteresen[std::rand() % 6], entprell[std::rand() % 5],
+                       entprell[std::rand() % 5], entprell[std::rand() % 5]);
     }
     pruefe(true, "Fuzz: 200000 Aufrufe mit unsinnigen Parametern (NaN, unendlich, Entprellung 0 bis 2^32-1): kein Absturz");
   }
@@ -422,12 +428,9 @@ int main() {
     zusatz(an == 80, "Zeitüberlauf (millis läuft nach 49 Tagen über): Entprellung klappt auch über den Überlauf");
   }
   {
-    // Motor an, dann ein einziger Wert unter Grenzwert - 1 Prozentpunkt: sofort aus, danach neue Entprellung (AK-8, nach Klärung)
+    // Motor an, dann ein einziger Wert weit unter der Grenze: seit REQ-009 bleibt der Motor an
     std::vector<bool> v = spielenStandard(1000, 1000, [](uint32_t ms) { return ms == 500 ? 0.0f : 10.0f; });
-    pruefe(alleWahr(v, 80, 480), "AK-8: Motor ist vor dem Ausreisser an");
-    pruefe(!v[25], "AK-8: ein einzelner Messwert unter Grenzwert - 1 Prozentpunkt schaltet den Motor sofort aus (ms = 500)");
-    pruefe(alleFalsch(v, 500, 580), "AK-8: danach beginnt die Entprellung neu (aus bis ms = 580)");
-    pruefe(ersteWahrAb(v, 520) == 600, "AK-8: ... und der Motor geht 80 ms nach dem ersten neuen Wert über dem Grenzwert wieder an (ms = 600)");
+    pruefe(alleWahr(v, 80, 1000), "REQ-009 AK-4: ein einzelner Messwert unter Grenzwert - 2 Prozentpunkte schaltet den Motor nicht aus");
   }
 
   return testErgebnis();

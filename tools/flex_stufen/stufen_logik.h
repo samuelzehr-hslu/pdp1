@@ -44,13 +44,19 @@ inline float abweichungProzent(float widerstand, float referenz) {
 // Entprellung: Die Abweichung muss eine Weile (z. B. 80 ms) am Stück über dem Grenzwert sein,
 //              sonst löst ein einzelner Ausreisser keinen Alarm aus.
 // Hysterese:   Ist der Alarm an, geht er erst aus, wenn die Abweichung klar zurück ist
-//              (unter Grenzwert minus Hysterese, z. B. unter 5 - 1 = 4 %).
+//              (unter Grenzwert minus Hysterese, z. B. unter 5 - 2 = 3 %).
 //              Sonst würde der Alarm an der Grenze dauernd an/aus flackern.
+// Mindestdauer: Ist der Alarm an, bleibt er mindestens eine Weile (z. B. 500 ms) an.
+// Aus-Entprellung: Die Abweichung muss auch eine Weile (z. B. 200 ms) am Stück unten sein.
+//
+// Warum alle drei? Die Vibration des Motors verschiebt den Messwert des Flex-Sensors um
+// einige Prozent nach unten. Ohne diesen Schutz schaltet sich der Motor selber wieder aus
+// und gleich wieder ein ("Rattern").
 //
 //   Abweichung %
 //     6 |      ****
 //     5 |-----*----*------  Grenzwert: hier AN (nach 80 ms)
-//     4 |....*......*.....  Grenzwert - Hysterese: erst hier AUS
+//     3 |....*......*.....  Grenzwert - Hysterese: erst darunter AUS (nach 200 ms)
 //       +--------------------> Zeit
 
 // Was sich die Prüfung zwischen zwei Messungen merken muss.
@@ -58,11 +64,15 @@ struct GrenzwertZustand {
   bool zuWeit = false;          // ist der Alarm gerade an?
   bool ueberGrenze = false;     // war die letzte Messung über dem Grenzwert?
   uint32_t ueberSeitMs = 0;     // seit wann ist die Abweichung über dem Grenzwert?
+  uint32_t anSeitMs = 0;        // seit wann ist der Alarm an?
+  bool unterAusGrenze = false;  // war die letzte Messung unter "Grenzwert - Hysterese"?
+  uint32_t unterSeitMs = 0;     // seit wann ist die Abweichung dort unten?
 };
 
 // Prüft eine neue Messung. Gibt true zurück, solange der Alarm ("zu weit") an ist.
 inline bool grenzwertPruefen(GrenzwertZustand &z, float abweichung, uint32_t jetztMs,
-                             float grenzwert, float hysterese, uint32_t entprellMs) {
+                             float grenzwert, float hysterese, uint32_t entprellMs,
+                             uint32_t mindestAnMs, uint32_t ausEntprellMs) {
   // Unsinnige Zahl (NaN: "keine Zahl")? Dann sicherheitshalber alles aus.
   // Trick: NaN ist mit sich selbst nie gleich.
   if (abweichung != abweichung) {
@@ -71,10 +81,22 @@ inline bool grenzwertPruefen(GrenzwertZustand &z, float abweichung, uint32_t jet
   }
 
   if (z.zuWeit) {
-    // Alarm ist an: erst aus, wenn klar unter Grenzwert minus Hysterese.
+    // Alarm ist an. Er geht erst aus, wenn ALLES stimmt:
+    //   1. Abweichung klar unter Grenzwert minus Hysterese
+    //   2. und das schon eine Weile am Stück (Aus-Entprellung)
+    //   3. und der Alarm war lange genug an (Mindestdauer)
     if (abweichung < grenzwert - hysterese) {
-      z.zuWeit = false;
-      z.ueberGrenze = false;
+      if (!z.unterAusGrenze) {
+        z.unterAusGrenze = true;   // erste Messung unten: Zeit merken
+        z.unterSeitMs = jetztMs;
+      }
+      bool langeUnten = jetztMs - z.unterSeitMs >= ausEntprellMs;
+      bool langeGenugAn = jetztMs - z.anSeitMs >= mindestAnMs;
+      if (langeUnten && langeGenugAn) {
+        z = GrenzwertZustand{};    // alles zurück auf Anfang
+      }
+    } else {
+      z.unterAusGrenze = false;    // wieder oben: Aus-Entprellung beginnt von vorne
     }
     return z.zuWeit;
   }
@@ -87,6 +109,8 @@ inline bool grenzwertPruefen(GrenzwertZustand &z, float abweichung, uint32_t jet
     }
     if (jetztMs - z.ueberSeitMs >= entprellMs) {
       z.zuWeit = true;          // lange genug drüber: Alarm an
+      z.anSeitMs = jetztMs;
+      z.unterAusGrenze = false;
     }
   } else {
     z.ueberGrenze = false;      // wieder drunter: Entprellung beginnt von vorne

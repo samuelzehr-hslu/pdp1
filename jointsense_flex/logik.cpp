@@ -164,26 +164,39 @@ float grenzwertBegrenzen(float grenzwertProzent) {
   return floorf(wert + 0.5f);      // auf ganze Prozent runden (x,5 aufrunden)
 }
 
-// Entprellung und Hysterese (AK-8, AK-9):
+// Entprellung, Hysterese und Mindestdauer (REQ-008 AK-8, AK-9 und REQ-009).
+// Die Vibration verfälscht den Messwert nach unten. Ohne Mindestdauer und
+// Aus-Entprellung würde sich der Motor selbst aus- und wieder einschalten (Rattern).
 //  - Motor aus: Abweichung > Grenzwert merkt sich die Zeit der ersten solchen Messung.
 //    Sind seither >= entprellMs vergangen, geht der Motor an.
 //    Eine Messung nicht über dem Grenzwert setzt die Entprellung zurück.
-//  - Motor an: bleibt an, bis die Abweichung < Grenzwert - Hysterese ist, dann sofort aus.
+//  - Motor an: geht erst aus, wenn BEIDES stimmt:
+//      1. die Abweichung ist seit >= ausEntprellMs am Stück < Grenzwert - Hysterese
+//      2. der Motor läuft seit >= mindestAnMs
+//    Eine Messung bei oder über Grenzwert - Hysterese setzt Punkt 1 zurück.
 //  - Kaputte Zahlen (NaN, unendlich): Motor sofort aus (fail-safe).
 bool grenzwertPruefen(GrenzwertZustand &z, float abweichungProzent, uint32_t jetztMs,
-                      float grenzwertProzent, float hystereseProzent, uint32_t entprellMs) {
+                      float grenzwertProzent, float hystereseProzent, uint32_t entprellMs,
+                      uint32_t mindestAnMs, uint32_t ausEntprellMs) {
   if (!zahlOk(abweichungProzent) || !zahlOk(grenzwertProzent) || !zahlOk(hystereseProzent)) {
-    z.motorAn = false;
-    z.ueberGrenze = false;
+    z = GrenzwertZustand{};  // alles von vorne, ohne die Mindestdauer abzuwarten
     return false;
   }
   float hysterese = (hystereseProzent < 0.0f) ? 0.0f : hystereseProzent;
 
   if (z.motorAn) {
     if (abweichungProzent < grenzwertProzent - hysterese) {
-      // genug zurück -> sofort aus, Entprellung von vorne
-      z.motorAn = false;
-      z.ueberGrenze = false;
+      if (!z.unterGrenze) {
+        z.unterGrenze = true;      // erste Messung genug weit zurück
+        z.unterSeitMs = jetztMs;
+      }
+      bool langGenugZurueck = jetztMs - z.unterSeitMs >= ausEntprellMs;
+      bool langGenugAn = jetztMs - z.anSeitMs >= mindestAnMs;
+      if (langGenugZurueck && langGenugAn) {
+        z = GrenzwertZustand{};    // Motor aus, alles von vorne
+      }
+    } else {
+      z.unterGrenze = false;       // wieder näher an der Grenze -> Zeit zählt neu
     }
     return z.motorAn;
   }
@@ -195,6 +208,7 @@ bool grenzwertPruefen(GrenzwertZustand &z, float abweichungProzent, uint32_t jet
     }
     if (jetztMs - z.ueberSeitMs >= entprellMs) {
       z.motorAn = true;          // lange genug drüber -> Motor an
+      z.anSeitMs = jetztMs;      // ab jetzt zählt die Mindestdauer
     }
   } else {
     z.ueberGrenze = false;       // wieder drunter -> Entprellung zurücksetzen

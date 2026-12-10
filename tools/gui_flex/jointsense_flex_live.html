@@ -166,11 +166,11 @@ const STUFEN_CHECKLISTEN = {
       "ADC-Wert bleibt zwischen 100 und 3995 (kein Kabel-Hinweis)"],
   2: ["Arm entspannt gestreckt, «Referenz setzen» drücken, Zustand wird «Bereit»",
       "Überstrecken: Abweichung steigt, ab 5 % wird «Zu weit» rot",
-      "Zurück: «Zu weit» geht erst unter 4 % aus (Hysterese)", "Notieren: wie viele % sind 5°, 10°, 15°?"],
+      "Zurück: «Zu weit» geht erst unter 3 % aus (Hysterese), frühestens nach 0,5 s", "Notieren: wie viele % sind 5°, 10°, 15°?"],
   3: ["Taste am Gerät drücken: Ereignis «Taste gedrueckt» und neue Referenz",
       "Rote LED auf dem Feather leuchtet genau dann, wenn «Zu weit» rot ist"],
   4: ["Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 4 nochmals drücken)",
-      "Überstrecken: Motor vibriert", "Zurück unter 4 %: Motor hört auf"],
+      "Überstrecken: Motor vibriert", "Knapp an der Grenze halten: kein Rattern", "Zurück unter 3 %: Motor hört auf"],
   5: ["Einmessen mit Knopf oder Taste: Motor vibriert kurz", "Überstrecken: Motor vibriert",
       "Für Stufe 1–4: tools/flex_stufen/flex_stufen.ino hochladen"]
 };
@@ -178,7 +178,7 @@ const STUFEN_CHECKLISTEN = {
 // ---------- Daten ----------
 const daten = {
   grenzwertProzent: 5.0,     // aus der G-Zeile
-  hystereseProzent: 1.0,
+  hystereseProzent: 2.0,
   motorStaerke: 100,
   adc: null,
   widerstandOhm: null,

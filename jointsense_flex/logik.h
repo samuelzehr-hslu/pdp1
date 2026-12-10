@@ -76,11 +76,15 @@ struct EinmessZustand {
   bool beendet;              // true = fertig oder abgebrochen
 };
 
-// Merkt sich Entprellung und Hysterese der Überstreckungs-Warnung (AK-8, AK-9).
+// Merkt sich Entprellung, Hysterese und Mindestdauer der Überstreckungs-Warnung
+// (REQ-008 AK-8, AK-9 und REQ-009).
 struct GrenzwertZustand {
   bool motorAn;              // true = Motor soll wegen Überstreckung laufen
   bool ueberGrenze;          // true = letzte Messung war über dem Grenzwert
   uint32_t ueberSeitMs;      // Zeit der ersten Messung über dem Grenzwert
+  uint32_t anSeitMs;         // Zeit, zu der der Motor angegangen ist
+  bool unterGrenze;          // true = letzte Messung war unter Grenzwert - Hysterese
+  uint32_t unterSeitMs;      // Zeit der ersten Messung unter Grenzwert - Hysterese
 };
 
 // Merkt sich die Entprellung der Taste (AK-13).
@@ -126,9 +130,14 @@ float einmessenReferenz(const EinmessZustand &z);
 // Begrenzt den Grenzwert auf 0 bis 20 % und rundet auf ganze Prozent. NaN: 5 % (AK-7).
 float grenzwertBegrenzen(float grenzwertProzent);
 
-// Entprellung und Hysterese. true = Motor soll wegen Überstreckung an (AK-8, AK-9).
+// Entprellung, Hysterese und Mindestdauer. true = Motor soll wegen Überstreckung an.
+//   entprellMs:     so lange über dem Grenzwert, bis der Motor angeht
+//   mindestAnMs:    so lange läuft der Motor mindestens
+//   ausEntprellMs:  so lange unter Grenzwert - Hysterese, bis der Motor ausgeht
+// Sofort ausschalten (bei Fehlern): den Zustand mit GrenzwertZustand{} zurücksetzen.
 bool grenzwertPruefen(GrenzwertZustand &z, float abweichungProzent, uint32_t jetztMs,
-                      float grenzwertProzent, float hystereseProzent, uint32_t entprellMs);
+                      float grenzwertProzent, float hystereseProzent, uint32_t entprellMs,
+                      uint32_t mindestAnMs, uint32_t ausEntprellMs);
 
 // Entprellt die Taste. true genau einmal pro entprelltem Druck (AK-13).
 bool tasteNeuGedrueckt(TasteZustand &z, bool istGedrueckt, uint32_t jetztMs, uint32_t entprellMs);

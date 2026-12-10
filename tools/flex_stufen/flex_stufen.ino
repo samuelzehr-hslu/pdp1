@@ -39,8 +39,10 @@
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
 const float GRENZWERT_PROZENT = 5.0f;   // ab so viel Abweichung ist es "zu weit"
-const float HYSTERESE_PROZENT = 1.0f;   // "zu weit" endet erst unter Grenzwert - Hysterese
+const float HYSTERESE_PROZENT = 2.0f;   // "zu weit" endet erst unter Grenzwert - Hysterese
 const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein
+const uint32_t MINDEST_AN_MS = 500;     // einmal an, bleibt der Alarm mindestens so lange an
+const uint32_t AUS_ENTPRELL_MS = 200;   // so lange muss die Abweichung unten sein, bis er ausgeht
 const uint8_t MOTOR_STAERKE = 100;      // Stärke der Vibration 0 bis 127
 
 // Feste Werte
@@ -223,7 +225,8 @@ void messZyklus(uint32_t jetzt) {
     if (gueltig && referenzDa && !referenzLaeuft) {
       abweichung = abweichungProzent(widerstand, referenzOhm);
       zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt,
-                                GRENZWERT_PROZENT, HYSTERESE_PROZENT, ENTPRELL_MS);
+                                GRENZWERT_PROZENT, HYSTERESE_PROZENT, ENTPRELL_MS,
+                                MINDEST_AN_MS, AUS_ENTPRELL_MS);
     } else {
       grenzwertZustand = GrenzwertZustand{};  // ohne gültige Messung kein Alarm
     }
