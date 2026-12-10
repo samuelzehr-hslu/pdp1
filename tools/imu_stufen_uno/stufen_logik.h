@@ -53,9 +53,8 @@ inline float betragG(float x, float y, float z) {
 }
 
 // Ellbogenwinkel (einfach): Neigung Unterarm minus Neigung Oberarm.
-// ACHTUNG: Das ist absichtlich einfacher als im richtigen Code (dort mit Gyro und Scharnier-Achse).
-// Es reicht, um Grenzwert, Taste, LED und Motor zu testen.
-inline float ellbogenWinkel(float neigungOberarm, float neigungUnterarm) {
+// ACHTUNG: Das ist absichtlich einfacher als im richtigen Code (der kommt ab Stufe 7).
+inline float winkelEinfach(float neigungOberarm, float neigungUnterarm) {
   return winkelNormieren(neigungUnterarm - neigungOberarm);
 }
 
@@ -71,59 +70,28 @@ inline float abweichungGrad(float winkel, float referenz) {
   return winkelNormieren(winkel - referenz) * RICHTUNG;
 }
 
-// ---------- Grenzwert mit Entprellung und Hysterese (gleich wie im Flex-Stufen-Test) ----------
-//
-// Entprellung: Die Abweichung muss eine Weile (z. B. 80 ms) am Stück über dem Grenzwert sein,
-//              sonst löst ein einzelner Ausreisser keinen Alarm aus.
-// Hysterese:   Ist der Alarm an, geht er erst aus, wenn die Abweichung klar zurück ist
-//              (unter Grenzwert minus Hysterese, z. B. unter 3 - 2 = 1 Grad).
-//              Sonst würde der Alarm an der Grenze dauernd an/aus flackern.
-//
-//   Abweichung Grad
-//     4 |      ****
-//     3 |-----*----*------  Grenzwert: hier AN (nach 80 ms)
-//     1 |....*......*.....  Grenzwert - Hysterese: erst hier AUS
-//       +--------------------> Zeit
+// ---------- Ab Stufe 6: Gyro dazu ----------
 
-// Was sich die Prüfung zwischen zwei Messungen merken muss.
-struct GrenzwertZustand {
-  bool zuWeit = false;          // ist der Alarm gerade an?
-  bool ueberGrenze = false;     // war die letzte Messung über dem Grenzwert?
-  uint32_t ueberSeitMs = 0;     // seit wann ist die Abweichung über dem Grenzwert?
-};
-
-// Prüft eine neue Messung. Gibt true zurück, solange der Alarm ("zu weit") an ist.
-inline bool grenzwertPruefen(GrenzwertZustand &z, float abweichung, uint32_t jetztMs,
-                             float grenzwert, float hysterese, uint32_t entprellMs) {
-  // Unsinnige Zahl (NaN: "keine Zahl")? Dann sicherheitshalber alles aus.
-  // Trick: NaN ist mit sich selbst nie gleich.
-  if (abweichung != abweichung) {
-    z = GrenzwertZustand{};
-    return false;
-  }
-
-  if (z.zuWeit) {
-    // Alarm ist an: erst aus, wenn klar unter Grenzwert minus Hysterese.
-    if (abweichung < grenzwert - hysterese) {
-      z.zuWeit = false;
-      z.ueberGrenze = false;
-    }
-    return z.zuWeit;
-  }
-
-  // Alarm ist aus: Ist die Abweichung über dem Grenzwert?
-  if (abweichung > grenzwert) {
-    if (!z.ueberGrenze) {
-      z.ueberGrenze = true;     // erste Messung über dem Grenzwert: Zeit merken
-      z.ueberSeitMs = jetztMs;
-    }
-    if (jetztMs - z.ueberSeitMs >= entprellMs) {
-      z.zuWeit = true;          // lange genug drüber: Alarm an
-    }
-  } else {
-    z.ueberGrenze = false;      // wieder drunter: Entprellung beginnt von vorne
-  }
-  return z.zuWeit;
+// Drehgeschwindigkeit um die Scharnier-Achse (Grad/s), mit dem gleichen Vorzeichen wie neigungGrad.
+// Bei der Y-Achse zählt der Gyro andersherum als die Neigung, darum das Minus.
+inline float drehRate(float gx, float gy, float gz, int scharnierAchse) {
+  if (scharnierAchse == ACHSE_X) return gx;
+  if (scharnierAchse == ACHSE_Z) return gz;
+  return -gy;
 }
+
+// Mischt Gyro und Beschleunigung ("Komplementärfilter"):
+//   Der Gyro sagt, wie weit sich die IMU seit der letzten Messung gedreht hat. Rucke stören ihn nicht,
+//   aber über längere Zeit läuft er langsam weg.
+//   Die Beschleunigung weiss, wo unten ist, zappelt aber bei jedem Ruck.
+//   Darum: zu 98 % dem Gyro glauben und nur zu 2 % in Richtung Beschleunigung ziehen.
+inline float mitGyro(float neigungAlt, float neigungBeschleunigung, float rate, float dtSekunden,
+                     float gyroAnteil) {
+  float vorhersage = neigungAlt + rate * dtSekunden;
+  float unterschied = winkelNormieren(neigungBeschleunigung - vorhersage);
+  return winkelNormieren(vorhersage + (1.0f - gyroAnteil) * unterschied);
+}
+
+// Grenzwert, Entprellung und Hysterese kommen aus logik.h / logik.cpp (Kopie der Firmware).
 
 #endif

@@ -1,8 +1,15 @@
 # IMU-Stufen-Test auf dem Arduino Uno / Nano
 
-Gleicher Test wie `tools/imu_stufen/` (Feather RP2040), aber für den **Uno**. Gleiche Stufen, gleiche Befehle,
+Gleicher Test wie `tools/imu_stufen/` (Feather RP2040), aber für den **Uno**: **Stufe 1 bis 6**, gleiche Befehle,
 gleiches GUI: `tools/gui_imu_stufen/imu_stufen_live.html` (dort steht zwar «Feather», es funktioniert trotzdem).
 Alles Weitere (Stufen, Checklisten, Probleme) steht in `tools/imu_stufen/README.md`.
+**Vor dem Messen am Arm** dort den Abschnitt «Vor dem Messen am Arm einstellen» lesen.
+
+## Stufe 7 und 8 auf dem Uno
+
+Die passen nicht in den kleinen Speicher des Uno. Dafür ladet ihr nach Stufe 6 direkt die **richtige Firmware**
+`jointsense/jointsense.ino` hoch (sie hat Einmessen und Sicherheit schon drin) und öffnet das GUI
+`tools/gui/jointsense_live.html`. Achtung: Dieses GUI kann **nicht aufzeichnen**.
 
 ## Verdrahtung (README «Verdrahtung (Schaltplan Rev. B)»)
 

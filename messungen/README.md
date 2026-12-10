@@ -50,8 +50,8 @@ Gemeinsame Spalten:
 |---|---|
 | `pc_ms` | Millisekunden seit Start der Aufzeichnung (Uhr vom PC) |
 | `feather_ms` | Zeit vom Feather (`millis()`), leer bei Aktionen |
-| `stufe` | Stufe 1–5 (IMU, beim Flex 1–4, 5 = kompletter Code), leer = noch unbekannt |
-| `zustand` | Nummer, Text siehe GUI-README (IMU: 0 Keine Referenz, 1 Bereit, 2 Referenz läuft, 3 IMU-Fehler) |
+| `stufe` | IMU: Stufe 1–8. Flex: 1–4, 5 = kompletter Code. Leer = noch unbekannt |
+| `zustand` | Nummer, Text siehe GUI-README (IMU: 0 Keine Referenz, 1 Bereit, 2 Referenz läuft, 3 IMU-Fehler, 4–6 Einmessen, 7 Lage wird gesucht) |
 | `ereignis` | Text der Aktion, leer bei Messungen |
 
 Nur `imu/`:
@@ -61,9 +61,10 @@ Nur `imu/`:
 | `imu1_ok`, `imu2_ok` | 1 = IMU hat geantwortet, 0 = nicht (dann sind ihre Werte leer) |
 | `imuN_ax_g`, `_ay_g`, `_az_g` | Beschleunigung in g (still liegend ist der Betrag etwa 1.00) |
 | `imuN_gx_dps`, `_gy_dps`, `_gz_dps` | Drehgeschwindigkeit (Gyro) in Grad pro Sekunde |
-| `imuN_neigung_grad` | Neigung in Grad (−90 bis +90) |
+| `imuN_neigung_grad` | Neigung in Grad (−180 bis +180) |
 | `winkel_grad` | Neigung Unterarm − Neigung Oberarm (ab Stufe 3) |
 | `abweichung_grad` | Abweichung von der Referenz, positiv = Richtung Überstreckung (ab Stufe 3) |
+| `abweichung_einfach_grad` | Nur ab Stufe 6: Abweichung nur aus der Beschleunigung, zum Vergleich mit `abweichung_grad` |
 | `zu_weit` | 1 = Alarm (LED ab Stufe 4, Motor ab Stufe 5) |
 
 Nur `flex/`:

@@ -12,17 +12,19 @@
 //   Stufe 3  Grenzwert   : + Winkel, Referenz setzen, Abweichung in Grad, Grenzwert mit Hysterese
 //   Stufe 4  Taste + LED : + Taste D5 setzt die Referenz, rote LED auf dem Feather = "zu weit"
 //   Stufe 5  Motor       : + DRV2605L, Motor vibriert bei "zu weit"
-//   (Einen kompletten IMU-Code für den Feather gibt es noch nicht. jointsense/jointsense.ino ist für den Uno.
-//    Im GUI heisst "Stufe 6" nur: auf dem Feather läuft ein anderer Sketch.)
+//   Stufe 6  Gyro        : Winkel aus Beschleunigung UND Gyro
+// Stufe 6 steht in stufe_6_gyro.ino.
+// Stufe 7 und 8 (Einmessen, Sicherheit) passen nicht in den Speicher des Uno.
+// Dafür die richtige Firmware hochladen: jointsense/jointsense.ino
 //
 // Nur EINMAL hochladen. Die Stufe wechselt man im GUI (tools/gui_imu_stufen/imu_stufen_live.html)
-// oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 5.
+// oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 6.
 // Enter = Referenz setzen (ab Stufe 3). Nach dem Einschalten läuft Stufe 1.
 // 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen (ab Stufe 2): IMU 1 s still halten,
 // danach zeigt sie in dieser Lage Neigung 0 und Gyro 0. Gilt bis zum Ausschalten.
 //
-// Absichtlich NICHT drin: Sensorfusion mit Gyro und Scharnier-Achse, Einmessen in 2 Schritten,
-// Watchdog, Fehlermuster am Motor. Fehler werden hier nur EINMAL gemeldet.
+// Stufe 1 bis 5 sind absichtlich einfach (Winkel nur aus der Beschleunigung).
+// Fehler werden nur EINMAL gemeldet.
 //
 // Zeilen an den PC (gleiches Format wie die Uno-Version, darum passt das gleiche GUI):
 //   S,<stufe>                                     welche Stufe läuft (beim Verbinden und beim Wechsel)
@@ -50,6 +52,7 @@
 #include <avr/pgmspace.h>   // PSTR, F: Texte im Flash statt im RAM
 #include "pins.h"
 #include "stufen_logik.h"
+#include "logik.h"        // echte Logik der Firmware (Kopie aus jointsense/)
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
@@ -70,7 +73,7 @@ const int NULLPUNKT_ANZAHL = 50;            // Nullpunkt = Mittelwert aus 50 Mes
 const uint32_t TASTE_ENTPRELL_MS = 30;      // Taste muss 30 ms ruhig sein
 const uint32_t I2C_ZEITLIMIT_MS = 10;       // höchstens 10 ms pro I2C-Befehl
 const int SERIAL_MAX_PRO_LOOP = 64;         // höchstens so viele Zeichen pro loop() lesen
-const int LETZTE_STUFE = 5;
+const int LETZTE_STUFE = 6;
 const uint32_t IMU_ANLAUF_MS = 150;         // so lange nach dem Einschalten warten, bis die IMU bereit ist
                                             // (Datenblatt MPU6050: bis 100 ms, plus Reserve)
 
@@ -104,7 +107,7 @@ const uint8_t DRV_MODUS_RTP = 0x05;      // Echtzeit-Modus: Stärke = Register R
 const uint8_t DRV_MODUS_STANDBY = 0x40;  // Standby: Motor sicher aus
 
 // ---------- Variablen ----------
-int stufe = 1;                     // welche Stufe gerade läuft (1 bis 5)
+int stufe = 1;                     // welche Stufe gerade läuft (1 bis 6)
 
 // Messwerte einer IMU
 struct ImuDaten {
@@ -137,7 +140,7 @@ float nullSummeNeigung = 0.0f;     // Summe der Abstände zur ersten Neigung
 float nullErsteNeigung = 0.0f;     // Summen der ROHEN Werte (ohne alten Nullpunkt)
 float nullSummeGx = 0.0f, nullSummeGy = 0.0f, nullSummeGz = 0.0f;
 
-GrenzwertZustand grenzwertZustand; // aus stufen_logik.h
+GrenzwertZustand grenzwertZustand; // aus logik.h
 bool zuWeit = false;               // Ergebnis der Grenzwert-Prüfung
 float winkel = 0.0f;               // Ellbogenwinkel (ab Stufe 3)
 float abweichung = 0.0f;           // Abweichung von der Referenz (ab Stufe 3)
@@ -210,6 +213,7 @@ const char *stufenName(int s) {
   if (s == 3) return "Grenzwert";
   if (s == 4) return "Taste + LED";
   if (s == 5) return "Motor";
+  if (s == 6) return "Gyro";
   return "?";
 }
 
@@ -259,8 +263,8 @@ void stufeWechseln(int neueStufe) {
     imuSuchen(i);
   }
 
-  // Erst in Stufe 5 wird der Motor-Treiber gesucht.
-  if (stufe == 5) {
+  // Erst ab Stufe 5 wird der Motor-Treiber gesucht.
+  if (stufe >= 5) {
     // Pin D9 schaltet immer. Der DRV2605L ist nur ein Zusatz, falls er angeschlossen ist.
     motorOk = motorTreiberEinrichten();
     if (motorOk) {
@@ -268,6 +272,11 @@ void stufeWechseln(int neueStufe) {
     } else {
       ereignisSenden(F("Kein DRV2605L - Motor nur ueber D9 PWM (Treiber IN1)"));
     }
+  }
+
+  if (stufe == 6) {
+    gyroNeuStarten();
+    ereignisSenden(F("Zuerst Referenz setzen - dabei misst der Gyro seinen Fehler"));
   }
 }
 
@@ -281,37 +290,55 @@ void messZyklus(uint32_t jetzt) {
   }
   bool alleOk = imu[0].ok && (anzahlImus() < 2 || imu[1].ok);
 
-  // --- ab Stufe 3: Winkel, Referenz und Grenzwert ---
   winkel = 0.0f;
   abweichung = 0.0f;
   zuWeit = false;
+
   if (stufe >= 3) {
-    if (alleOk) {
-      winkel = ellbogenWinkel(imu[0].neigung, imu[1].neigung);
-    }
-    if (referenzLaeuft) {
-      referenzWeiter(alleOk);
-    }
-    if (alleOk && referenzDa && !referenzLaeuft) {
-      abweichung = abweichungGrad(winkel, referenzGrad);
-      zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt,
-                                GRENZWERT_GRAD, HYSTERESE_GRAD, ENTPRELL_MS);
-    } else {
-      grenzwertZustand = GrenzwertZustand{};  // ohne gültige Messung kein Alarm
-    }
-  }
-
-  // --- ab Stufe 4: rote LED auf dem Feather zeigt "zu weit" ---
-  if (stufe >= 4) {
-    digitalWrite(PIN_STATUS_LED, zuWeit ? HIGH : LOW);
-  }
-
-  // --- Stufe 5: Motor vibriert bei "zu weit" ---
-  if (stufe >= 5) {
-    motorSetzen(zuWeit);
+    stufenZyklus(jetzt, alleOk);     // Stufe 3 bis 6
   }
 
   datenzeileSenden(jetzt);
+}
+
+// Stufe 3 bis 6: Winkel, Referenz, Grenzwert, LED und Motor.
+void stufenZyklus(uint32_t jetzt, bool alleOk) {
+  if (alleOk) {
+    winkel = winkelEinfach(imu[0].neigung, imu[1].neigung);
+  }
+  float winkelMitGyro = 0.0f;
+  if (stufe == 6) {
+    winkelMitGyro = gyroWinkelRechnen(alleOk);
+  }
+  if (referenzLaeuft) {
+    if (stufe == 6 && alleOk) gyroFehlerSammeln();
+    referenzWeiter(alleOk);
+    if (stufe == 6 && !referenzLaeuft && alleOk) gyroFehlerUebernehmen();
+  }
+
+  // Ab Stufe 6 zählt der Winkel mit Gyro. Die einfache Rechnung geht als Vergleich ans GUI.
+  float winkelEinfachJetzt = winkel;
+  if (stufe == 6) {
+    winkel = winkelMitGyro;
+  }
+  if (alleOk && referenzDa && !referenzLaeuft) {
+    abweichung = abweichungGrad(winkel, referenzGrad);
+    zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt,
+                              GRENZWERT_GRAD, HYSTERESE_GRAD, ENTPRELL_MS);
+    if (stufe == 6) {
+      vergleichSenden(abweichungGrad(winkelEinfachJetzt, referenzGrad));
+    }
+  } else {
+    grenzwertZustand = GrenzwertZustand{};  // ohne gültige Messung kein Alarm
+  }
+
+  // ab Stufe 4: LED zeigt "zu weit". Ab Stufe 5: Motor vibriert.
+  if (stufe >= 4) {
+    digitalWrite(PIN_STATUS_LED, zuWeit ? HIGH : LOW);
+  }
+  if (stufe >= 5) {
+    motorSetzen(zuWeit);
+  }
 }
 
 // Startet die Referenz-Messung (ab Stufe 3): 1 Sekunde lang Winkel sammeln.
@@ -668,7 +695,7 @@ void tasteLesen(uint32_t jetzt) {
   }
 }
 
-// Liest Zeichen vom PC: '1' bis '5' = Stufe wechseln, Enter = Referenz setzen,
+// Liest Zeichen vom PC: '1' bis '6' = Stufe wechseln, Enter = Referenz setzen,
 // 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen.
 void serialLesen() {
   int gelesen = 0;
@@ -677,6 +704,8 @@ void serialLesen() {
     gelesen++;
     if (zeichen >= '1' && zeichen <= '0' + LETZTE_STUFE) {
       stufeWechseln(zeichen - '0');   // '3' - '0' = 3
+    } else if (zeichen == '7' || zeichen == '8') {
+      ereignisSenden(F("Stufe 7 und 8 nur auf Feather - Uno: jointsense hochladen"));
     } else if (zeichen == '\n') {
       referenzStarten();
     } else if (zeichen == 'a') {

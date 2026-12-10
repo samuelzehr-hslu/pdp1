@@ -128,7 +128,7 @@
   <span id="aufzeichnungStatus"></span>
 </div>
 
-<!-- Welche Stufe läuft auf dem Feather? (Stufe 1-5 = tools/imu_stufen, 6 = ein anderer Code) -->
+<!-- Welche Stufe läuft? (1-8 = tools/imu_stufen, auf dem Uno nur 1-6; 0 = ein anderer Code) -->
 <div class="karte stufen">
   <div class="name">Stufen-Test</div>
   <div id="anzeigeStufe">Aktuelle Stufe: –</div>
@@ -139,6 +139,9 @@
     <button id="knopfStufe3" disabled>Stufe 3 · Grenzwert</button>
     <button id="knopfStufe4" disabled>Stufe 4 · Taste + LED</button>
     <button id="knopfStufe5" disabled>Stufe 5 · Motor</button>
+    <button id="knopfStufe6" disabled>Stufe 6 · Gyro</button>
+    <button id="knopfStufe7" disabled>Stufe 7 · Einmessen</button>
+    <button id="knopfStufe8" disabled>Stufe 8 · Sicherheit</button>
   </div>
   <ul id="checkliste"></ul>
 </div>
@@ -178,10 +181,13 @@ const MAX_PUNKTE = 1000;           // Sicherheit: nie mehr Punkte speichern (50/
 const FREMDE_ZEILEN_GRENZE = 20;   // so viele unbekannte Zeilen ohne S-Zeile = anderer Code läuft
 
 // Zustandstexte (Nummern wie in der D-Zeile)
-const ZUSTANDSTEXTE = ["Keine Referenz", "Bereit", "Referenz läuft", "IMU-Fehler"];
+const ZUSTANDSTEXTE = ["Keine Referenz", "Bereit", "Referenz läuft", "IMU-Fehler",
+                       "Einmessen: still halten", "Einmessen: Knopf drücken", "Einmessen: Arm frei bewegen",
+                       "Lage wird gesucht"];
 
-// Namen und Checklisten der Stufen. Stufe 1-5 schickt tools/imu_stufen (S-Zeile).
-const STUFEN_NAMEN = { 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED", 5: "Motor", 6: "anderer Code" };
+// Namen und Checklisten der Stufen. Stufe 1-8 schickt tools/imu_stufen (S-Zeile). 0 = anderer Code.
+const STUFEN_NAMEN = { 0: "anderer Code", 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED",
+                       5: "Motor", 6: "Gyro", 7: "Einmessen", 8: "Sicherheit" };
 const STUFEN_CHECKLISTEN = {
   1: ["Ereignis «IMU 1 (Oberarm) gefunden – WHO_AM_I 0x..»: Wert notieren (0x68 = MPU6050, 0x70 = MPU6500)",
       "Datenrate etwa 50",
@@ -203,8 +209,22 @@ const STUFEN_CHECKLISTEN = {
   5: ["Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 5 nochmals drücken)",
       "Überstrecken: Motor vibriert", "Zurück: Motor hört auf",
       "Stufe wechseln: Motor ist sofort aus"],
-  6: ["Auf dem Feather läuft ein anderer Code (z. B. jointsense_flex).",
-      "Für Stufe 1–5: tools/imu_stufen/imu_stufen.ino hochladen."]
+  6: ["«Referenz setzen» drücken und 1 s still halten (dabei misst der Gyro auch seinen Fehler)",
+      "Überstrecken: Motor vibriert, zurück: Motor hört auf (wie Stufe 5)",
+      "Arm still, dann ruckartig bewegen: Die blaue Linie (mit Gyro) bleibt ruhiger als die orange",
+      "1 Minute still halten: Die Abweichung bleibt bei etwa 0 (läuft nicht weg)",
+      "Läuft die blaue Linie beim Beugen zuerst in die falsche Richtung: SCHARNIER_ACHSE prüfen"],
+  7: ["«Einmessen starten» drücken: Arm hängen lassen, bis «Schritt 1 fertig» kommt (kurze Vibration)",
+      "Nochmals drücken, dann Arm beugen, Oberarm bewegen und Hand drehen, bis «Referenz gesetzt» kommt",
+      "Arm gestreckt: Abweichung etwa 0. Überstrecken: positiv, Motor vibriert",
+      "Arm gebeugt halten und Hand drehen: blaue Linie bleibt fast gleich, kein Alarm",
+      "Alltagsbewegungen 1 Minute: Fehlalarme zählen"],
+  8: ["Einmessen wie in Stufe 7 (bleibt beim Wechsel von 7 nach 8 erhalten)",
+      "Ein Kabel von IMU 2 ziehen: 3 kurze Vibrationen alle 5 s, keine Warnung",
+      "Kabel wieder einstecken: nach höchstens 5 s «Bereit»",
+      "Danach überstrecken: Motor warnt wieder"],
+  0: ["Auf dem Board läuft ein anderer Code (z. B. jointsense_flex).",
+      "Für die Stufen: tools/imu_stufen/imu_stufen.ino hochladen (Uno: tools/imu_stufen_uno)."]
 };
 
 // ---------- Daten ----------
@@ -222,10 +242,12 @@ const daten = {
   abweichung: null,
   zuWeit: null,
   zustand: null,
+  einfach: null,            // ab Stufe 6: Abweichung der einfachen Rechnung (V-Zeile)
+  einfachNeu: null,         // zuletzt empfangene V-Zeile, gehört zur nächsten D-Zeile
   ereignis: "",
-  stufe: null,              // 1-5 aus der S-Zeile, null = noch keine S-Zeile
+  stufe: null,              // 1-8 aus der S-Zeile, null = noch keine S-Zeile
   fremdeZeilen: 0,          // unbekannte Zeilen (z. B. vom kompletten Code)
-  punkte: [],               // {zeitMs, n1, n2, abweichung} (zeitMs = Zeit vom Feather)
+  punkte: [],               // {zeitMs, n1, n2, abweichung, einfach} (zeitMs = Zeit vom Feather)
   zeilenZeiten: []          // Empfangszeiten der D-Zeilen (für die Datenrate)
 };
 
@@ -272,10 +294,18 @@ function zeileVerarbeiten(zeile, empfangMs) {
   // S-Zeile: welche Stufe auf dem Feather läuft
   if (teile[0] === "S" && teile.length === 2) {
     const s = ganzeZahl(teile[1]);
-    if (s === null || s < 1 || s > 5) return false;
+    if (s === null || s < 1 || s > 8) return false;
     if (daten.stufe !== s) daten.punkte = [];  // neue Stufe: Diagramm leeren
     daten.stufe = s;
     daten.fremdeZeilen = 0;
+    return true;
+  }
+
+  // V-Zeile (ab Stufe 6): Abweichung der einfachen Rechnung x10, kommt direkt vor der D-Zeile
+  if (teile[0] === "V" && teile.length === 2) {
+    const v = ganzeZahl(teile[1]);
+    if (v === null || v < -7200 || v > 7200) return false;
+    daten.einfachNeu = v / 10;
     return true;
   }
 
@@ -310,6 +340,8 @@ function zeileVerarbeiten(zeile, empfangMs) {
     daten.abweichung = abwZehntel / 10;
     daten.zuWeit = zuWeit;
     daten.zustand = zustand;
+    daten.einfach = daten.einfachNeu;
+    daten.einfachNeu = null;
 
     // Feather neu gestartet (Zeit springt zurück)? Dann Verlauf leeren.
     const letzter = daten.punkte[daten.punkte.length - 1];
@@ -318,7 +350,8 @@ function zeileVerarbeiten(zeile, empfangMs) {
       zeitMs: zeitMs,
       n1: imu1.ok ? imu1.neigung : null,
       n2: imu2.ok ? imu2.neigung : null,
-      abweichung: abwZehntel / 10
+      abweichung: abwZehntel / 10,
+      einfach: daten.einfach
     });
     while (daten.punkte.length > MAX_PUNKTE ||
            (daten.punkte.length > 0 && daten.punkte[0].zeitMs < zeitMs - VERLAUF_MS)) {
@@ -350,10 +383,10 @@ function datenrate(jetztMs) {
   return daten.zeilenZeiten.length;
 }
 
-// Welche Stufe gilt? null = noch unbekannt. 6 = anderer Code (keine S-Zeile, aber viele fremde Zeilen).
+// Welche Stufe gilt? null = noch unbekannt. 0 = anderer Code (keine S-Zeile, aber viele fremde Zeilen).
 function aktuelleStufe() {
   if (daten.stufe !== null) return daten.stufe;
-  if (daten.fremdeZeilen >= FREMDE_ZEILEN_GRENZE) return 6;
+  if (daten.fremdeZeilen >= FREMDE_ZEILEN_GRENZE) return 0;
   return null;
 }
 
@@ -415,7 +448,7 @@ const AUFZEICHNUNG_KONZEPT = "imu";            // Unterordner in messungen/
 const AUFZEICHNUNG_KOPF = ["pc_ms", "feather_ms", "stufe",
   "imu1_ok", "imu1_ax_g", "imu1_ay_g", "imu1_az_g", "imu1_gx_dps", "imu1_gy_dps", "imu1_gz_dps", "imu1_neigung_grad",
   "imu2_ok", "imu2_ax_g", "imu2_ay_g", "imu2_az_g", "imu2_gx_dps", "imu2_gy_dps", "imu2_gz_dps", "imu2_neigung_grad",
-  "winkel_grad", "abweichung_grad", "zu_weit", "zustand", "ereignis"];
+  "winkel_grad", "abweichung_grad", "zu_weit", "zustand", "abweichung_einfach_grad", "ereignis"];
 
 // Werte einer Datenzeile (ohne pc_ms, stufe und ereignis), in der Reihenfolge von AUFZEICHNUNG_KOPF.
 // Antwortet eine IMU nicht, bleiben ihre Messwerte leer (nur ok = 0).
@@ -428,7 +461,7 @@ function aufzeichnungDatenWerte() {
       werte.push(imu.ok ? imu[feld] : "");
     }
   }
-  werte.push(daten.winkel, daten.abweichung, daten.zuWeit, daten.zustand);
+  werte.push(daten.winkel, daten.abweichung, daten.zuWeit, daten.zustand, daten.einfach);
   return werte;
 }
 
@@ -671,9 +704,12 @@ if (typeof document !== "undefined") {
   }
 
   // Knopf «Referenz setzen»: schickt genau ein Enter ("\n").
+  // Ab Stufe 7 startet das gleiche Enter das Einmessen bzw. geht zu Schritt 2.
   function referenzSetzen() {
-    aufzeichnungAktion("GUI: Referenz setzen gedrückt", Date.now());
-    senden("\n", "Referenz wird gemessen: Arm 1 s gestreckt und ruhig halten.");
+    const einmessen = daten.stufe >= 7;
+    aufzeichnungAktion(einmessen ? "GUI: Einmessen gedrückt" : "GUI: Referenz setzen gedrückt", Date.now());
+    senden("\n", einmessen ? "Einmessen: Den Meldungen bei «Letztes Ereignis» folgen."
+                           : "Referenz wird gemessen: Arm 1 s gestreckt und ruhig halten.");
   }
 
   // Knopf «IMU 1 null setzen» / «IMU 2 null setzen»: schickt 'a' bzw. 'b'.
@@ -683,7 +719,7 @@ if (typeof document !== "undefined") {
     senden(nummer === 0 ? "a" : "b", "IMU " + (nummer + 1) + " wird genullt: 1 s still halten.");
   }
 
-  // Knopf «Stufe 1» bis «Stufe 5»: schickt die Ziffer.
+  // Knopf «Stufe 1» bis «Stufe 8»: schickt die Ziffer.
   // Die Anzeige oben wechselt erst, wenn der Feather mit "S,<stufe>" antwortet.
   function stufeWaehlen(nummer) {
     aufzeichnungAktion("GUI: Stufe " + nummer + " angefragt", Date.now());
@@ -829,7 +865,7 @@ if (typeof document !== "undefined") {
   knopfReferenz.addEventListener("click", referenzSetzen);
   document.getElementById("knopfNull0").addEventListener("click", function () { nullSetzen(0); });
   document.getElementById("knopfNull1").addEventListener("click", function () { nullSetzen(1); });
-  for (let nummer = 1; nummer <= 5; nummer++) {
+  for (let nummer = 1; nummer <= 8; nummer++) {
     document.getElementById("knopfStufe" + nummer).addEventListener("click", function () { stufeWaehlen(nummer); });
   }
 
@@ -903,25 +939,31 @@ if (typeof document !== "undefined") {
     }
   }
 
-  // Stufe 1 und 2: Neigung der IMUs (fest -90° bis +90°). Ab Stufe 3: Abweichung mit Grenzwert.
+  // Stufe 1 und 2: Neigung der IMUs (fest -180° bis +180°). Ab Stufe 3: Abweichung mit Grenzwert.
   function zeichnen() {
     const s = aktuelleStufe();
     if (s === null || s <= 2) {
       const linien = [{ feld: "n1", farbe: "--linie" }];
       if (s === 2) linien.push({ feld: "n2", farbe: "--linie2" });
-      diagrammZeichnen(-90, 90, 30, null, linien);
+      diagrammZeichnen(-180, 180, 60, null, linien);
       return;
     }
     // Y-Bereich: mindestens -10° bis Grenzwert + 10°, wächst mit den Werten
     let yMin = -10, yMax = daten.grenzwertGrad + 10;
     for (const p of daten.punkte) {
-      if (p.abweichung < yMin) yMin = p.abweichung;
-      if (p.abweichung > yMax) yMax = p.abweichung;
+      for (const wert of [p.abweichung, p.einfach]) {
+        if (wert === null) continue;
+        if (wert < yMin) yMin = wert;
+        if (wert > yMax) yMax = wert;
+      }
     }
     yMin = Math.floor(yMin / 5) * 5;
     yMax = Math.ceil(yMax / 5) * 5;
     const schritt = Math.max(5, Math.ceil((yMax - yMin) / 6 / 5) * 5);
-    diagrammZeichnen(yMin, yMax, schritt, daten.grenzwertGrad, [{ feld: "abweichung", farbe: "--linie" }]);
+    const linien = [];
+    if (s >= 6) linien.push({ feld: "einfach", farbe: "--linie2" });   // Vergleich (liegt unten)
+    linien.push({ feld: "abweichung", farbe: "--linie" });
+    diagrammZeichnen(yMin, yMax, schritt, daten.grenzwertGrad, linien);
   }
 
   // Eine IMU-Karte auffrischen.
@@ -958,8 +1000,8 @@ if (typeof document !== "undefined") {
 
     document.getElementById("anzeigeStufe").textContent = verbunden ? stufeText() : "Aktuelle Stufe: –";
     let hinweis = "Noch nicht verbunden.";
-    if (verbunden && s === 6) {
-      hinweis = "Auf dem Feather läuft ein anderer Code (z. B. jointsense_flex). Für Stufe 1–5 zuerst tools/imu_stufen/imu_stufen.ino hochladen.";
+    if (verbunden && s === 0) {
+      hinweis = "Auf dem Board läuft ein anderer Code (z. B. jointsense_flex). Für die Stufen zuerst tools/imu_stufen/imu_stufen.ino hochladen.";
     } else if (verbunden && s === null) {
       hinweis = "Verbunden, warte auf die erste Meldung vom Feather …";
     } else if (verbunden) {
@@ -968,29 +1010,31 @@ if (typeof document !== "undefined") {
     document.getElementById("stufeHinweis").textContent = hinweis;
 
     // Stufen-Knöpfe: nur im Stufen-Test, die aktive Stufe hervorgehoben
-    for (let nummer = 1; nummer <= 5; nummer++) {
+    for (let nummer = 1; nummer <= 8; nummer++) {
       const knopf = document.getElementById("knopfStufe" + nummer);
       knopf.disabled = !stufenTest;
       knopf.className = (stufenTest && s === nummer) ? "aktiv" : "";
     }
 
-    // Welche Karten gehören zu welcher Stufe? (s = null: nur IMU 1 zeigen)
+    // Welche Karten gehören zu welcher Stufe? (s = null: nur IMU 1 zeigen, 0 = anderer Code: nichts)
     const st = s === null ? 1 : s;
-    document.getElementById("karteImu0").hidden = st === 6;
-    document.getElementById("karteImu1").hidden = st < 2 || st === 6;
-    document.getElementById("karteZustand").hidden = st < 3 || st === 6;
-    document.getElementById("karteWinkel").hidden = st < 3 || st === 6;
-    document.getElementById("karteAbweichung").hidden = st < 3 || st === 6;
-    document.getElementById("karteAlarm").hidden = st < 3 || st === 6;
-    document.getElementById("karteLed").hidden = st < 4 || st === 6;
-    document.getElementById("karteMotor").hidden = st < 5 || st === 6;
-    knopfReferenz.hidden = st < 3 || st === 6;
+    document.getElementById("karteImu0").hidden = st === 0;
+    document.getElementById("karteImu1").hidden = st < 2;
+    document.getElementById("karteZustand").hidden = st < 3;
+    document.getElementById("karteWinkel").hidden = st < 3;
+    document.getElementById("karteAbweichung").hidden = st < 3;
+    document.getElementById("karteAlarm").hidden = st < 3;
+    document.getElementById("karteLed").hidden = st < 4;
+    document.getElementById("karteMotor").hidden = st < 5;
+    knopfReferenz.hidden = st < 3;
     knopfReferenz.disabled = !stufenTest;
+    knopfReferenz.textContent = st >= 7 ? "Einmessen starten / weiter" : "Referenz setzen";
     document.getElementById("knopfNull0").disabled = !stufenTest;
     document.getElementById("knopfNull1").disabled = !stufenTest;
-    document.getElementById("diagrammTitel").textContent = st <= 2
-      ? "Neigung der IMUs (letzte 10 s). Blau = IMU 1 Oberarm, orange = IMU 2 Unterarm."
-      : "Abweichung in Grad (letzte 10 s), rote Linie = Grenzwert. Positiv = Richtung Überstreckung.";
+    let titel = "Abweichung in Grad (letzte 10 s), rote Linie = Grenzwert. Positiv = Richtung Überstreckung.";
+    if (st <= 2) titel = "Neigung der IMUs (letzte 10 s). Blau = IMU 1 Oberarm, orange = IMU 2 Unterarm.";
+    if (st >= 6) titel += " Blau = " + (st === 6 ? "mit Gyro" : "Firmware-Logik") + ", orange = nur Beschleunigung (Vergleich).";
+    document.getElementById("diagrammTitel").textContent = titel;
 
     // Checkliste nur neu aufbauen, wenn die Stufe wechselt (sonst gehen die Häkchen verloren)
     if (gezeigteChecklisteStufe !== s) {
@@ -1031,6 +1075,7 @@ if (typeof document !== "undefined") {
     anAusZeigen("anzeigeAlarm", alarm, "JA", "nein");
     anAusZeigen("anzeigeLed", alarm, "leuchtet", "aus");
     anAusZeigen("anzeigeMotor", alarm, "an", "aus");
+    if (daten.stufe === 8 && daten.zustand === 3) anAusZeigen("anzeigeMotor", true, "Fehlermuster", "");
     document.getElementById("anzeigeRate").textContent = String(datenrate(Date.now()));
     document.getElementById("ereignis").textContent = "Letztes Ereignis: " + (daten.ereignis || "–");
     zeichnen();

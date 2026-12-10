@@ -6,17 +6,19 @@
 //   Stufe 3  Grenzwert   : + Winkel, Referenz setzen, Abweichung in Grad, Grenzwert mit Hysterese
 //   Stufe 4  Taste + LED : + Taste D5 setzt die Referenz, rote LED auf dem Feather = "zu weit"
 //   Stufe 5  Motor       : + DRV2605L, Motor vibriert bei "zu weit"
-//   (Einen kompletten IMU-Code für den Feather gibt es noch nicht. jointsense/jointsense.ino ist für den Uno.
-//    Im GUI heisst "Stufe 6" nur: auf dem Feather läuft ein anderer Sketch.)
+//   Stufe 6  Gyro        : Winkel aus Beschleunigung UND Gyro
+//   Stufe 7  Einmessen   : Einmessen und Winkel mit der echten Logik der Firmware (logik.cpp)
+//   Stufe 8  Sicherheit  : + Fehlervibration, wenn eine IMU ausfällt
+// Stufe 6 steht in stufe_6_gyro.ino, Stufe 7 und 8 stehen in stufen_7_8.ino.
 //
 // Nur EINMAL hochladen. Die Stufe wechselt man im GUI (tools/gui_imu_stufen/imu_stufen_live.html)
-// oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 5.
+// oder im Seriellen Monitor (115200 Baud) mit den Zeichen 1 bis 8.
 // Enter = Referenz setzen (ab Stufe 3). Nach dem Einschalten läuft Stufe 1.
 // 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen (ab Stufe 2): IMU 1 s still halten,
 // danach zeigt sie in dieser Lage Neigung 0 und Gyro 0. Gilt bis zum Ausschalten.
 //
-// Absichtlich NICHT drin: Sensorfusion mit Gyro und Scharnier-Achse, Einmessen in 2 Schritten,
-// Watchdog, Fehlermuster am Motor. Fehler werden hier nur EINMAL gemeldet.
+// Stufe 1 bis 5 sind absichtlich einfach (Winkel nur aus der Beschleunigung).
+// Fehler werden nur EINMAL gemeldet.
 //
 // Zeilen an den PC (gleiches Format wie die Uno-Version, darum passt das gleiche GUI):
 //   S,<stufe>                                     welche Stufe läuft (beim Verbinden und beim Wechsel)
@@ -43,12 +45,16 @@
 #include <string.h>
 #include "pins.h"
 #include "stufen_logik.h"
+#include "logik.h"        // echte Logik der Firmware (Kopie aus jointsense/)
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
 const float GRENZWERT_GRAD = 3.0f;      // ab so viel Abweichung ist es "zu weit"
 const float HYSTERESE_GRAD = 2.0f;      // "zu weit" endet erst unter Grenzwert - Hysterese
-const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein
+const uint32_t ENTPRELL_MS = 80;
+// Scharnier-Achse jeder IMU (ACHSE_X, ACHSE_Y oder ACHSE_Z, siehe stufen_logik.h).
+// So findet ihr sie: Arm beugen, im GUI schauen, welcher Wert (ax, ay, az) fast GLEICH bleibt.
+const int SCHARNIER_ACHSE[2] = {ACHSE_Y, ACHSE_Y};   // {IMU 1 Oberarm, IMU 2 Unterarm}        // so lange muss die Abweichung über dem Grenzwert sein
 const uint8_t MOTOR_STAERKE = 100;      // Stärke der Vibration 0 bis 127 (wie im Flex-Stufen-Test)
 
 // Feste Werte
@@ -59,7 +65,7 @@ const int NULLPUNKT_ANZAHL = 50;            // Nullpunkt = Mittelwert aus 50 Mes
 const uint32_t TASTE_ENTPRELL_MS = 30;      // Taste muss 30 ms ruhig sein
 const uint32_t I2C_ZEITLIMIT_MS = 10;       // höchstens 10 ms pro I2C-Befehl
 const int SERIAL_MAX_PRO_LOOP = 64;         // höchstens so viele Zeichen pro loop() lesen
-const int LETZTE_STUFE = 5;
+const int LETZTE_STUFE = 8;
 const uint32_t IMU_ANLAUF_MS = 150;         // so lange nach dem Einschalten warten, bis die IMU bereit ist
                                             // (Datenblatt MPU6050: bis 100 ms, plus Reserve)
 
@@ -93,7 +99,7 @@ const uint8_t DRV_MODUS_RTP = 0x05;      // Echtzeit-Modus: Stärke = Register R
 const uint8_t DRV_MODUS_STANDBY = 0x40;  // Standby: Motor sicher aus
 
 // ---------- Variablen ----------
-int stufe = 1;                     // welche Stufe gerade läuft (1 bis 5)
+int stufe = 1;                     // welche Stufe gerade läuft (1 bis 8)
 
 // Messwerte einer IMU
 struct ImuDaten {
@@ -117,14 +123,16 @@ float referenzGrad = 0.0f;         // Winkel beim Referenz setzen
 bool referenzDa = false;           // wurde schon eine Referenz gesetzt?
 bool referenzLaeuft = false;       // werden gerade Messungen für die Referenz gesammelt?
 int referenzZaehler = 0;
-float referenzSumme = 0.0f;
+float referenzSumme = 0.0f;        // Summe der Abstände zum ersten Wert (siehe referenzWeiter)
+float referenzErster = 0.0f;       // erster gemessener Winkel
 
 int nullImu = -1;                  // welche IMU gerade genullt wird (0 oder 1), -1 = keine
 int nullZaehler = 0;
-float nullSummeNeigung = 0.0f;     // Summen der ROHEN Werte (ohne alten Nullpunkt)
+float nullSummeNeigung = 0.0f;     // Summe der Abstände zur ersten Neigung
+float nullErsteNeigung = 0.0f;     // Summen der ROHEN Werte (ohne alten Nullpunkt)
 float nullSummeGx = 0.0f, nullSummeGy = 0.0f, nullSummeGz = 0.0f;
 
-GrenzwertZustand grenzwertZustand; // aus stufen_logik.h
+GrenzwertZustand grenzwertZustand; // aus logik.h
 bool zuWeit = false;               // Ergebnis der Grenzwert-Prüfung
 float winkel = 0.0f;               // Ellbogenwinkel (ab Stufe 3)
 float abweichung = 0.0f;           // Abweichung von der Referenz (ab Stufe 3)
@@ -195,6 +203,9 @@ const char *stufenName(int s) {
   if (s == 3) return "Grenzwert";
   if (s == 4) return "Taste + LED";
   if (s == 5) return "Motor";
+  if (s == 6) return "Gyro";
+  if (s == 7) return "Einmessen";
+  if (s == 8) return "Sicherheit";
   return "?";
 }
 
@@ -227,6 +238,7 @@ void stufeWechseln(int neueStufe) {
   nullImu = -1;             // ein halbes Null-Setzen auch
   // Referenz und Nullpunkte bleiben erhalten, damit man nicht bei jeder Stufe neu messen muss.
 
+  int alteStufe = stufe;
   stufe = neueStufe;
   stufeSenden();
 
@@ -243,14 +255,22 @@ void stufeWechseln(int neueStufe) {
     imuSuchen(i);
   }
 
-  // Erst in Stufe 5 wird der Motor-Treiber gesucht.
-  if (stufe == 5) {
+  // Erst ab Stufe 5 wird der Motor-Treiber gesucht.
+  if (stufe >= 5) {
     motorOk = motorTreiberEinrichten();
     if (motorOk) {
       ereignisSenden("DRV2605L gefunden - Motor bereit");
     } else {
       ereignisSenden("DRV2605L nicht gefunden - SDA SCL VIN GND pruefen");
     }
+  }
+
+  if (stufe == 6) {
+    gyroNeuStarten();
+    ereignisSenden(F("Zuerst Referenz setzen - dabei misst der Gyro seinen Fehler"));
+  }
+  if (stufe >= 7) {
+    produktBetreten(alteStufe < 7);
   }
 }
 
@@ -264,41 +284,65 @@ void messZyklus(uint32_t jetzt) {
   }
   bool alleOk = imu[0].ok && (anzahlImus() < 2 || imu[1].ok);
 
-  // --- ab Stufe 3: Winkel, Referenz und Grenzwert ---
   winkel = 0.0f;
   abweichung = 0.0f;
   zuWeit = false;
-  if (stufe >= 3) {
-    if (alleOk) {
-      winkel = ellbogenWinkel(imu[0].neigung, imu[1].neigung);
-    }
-    if (referenzLaeuft) {
-      referenzWeiter(alleOk);
-    }
-    if (alleOk && referenzDa && !referenzLaeuft) {
-      abweichung = abweichungGrad(winkel, referenzGrad);
-      zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt,
-                                GRENZWERT_GRAD, HYSTERESE_GRAD, ENTPRELL_MS);
-    } else {
-      grenzwertZustand = GrenzwertZustand{};  // ohne gültige Messung kein Alarm
-    }
-  }
 
-  // --- ab Stufe 4: rote LED auf dem Feather zeigt "zu weit" ---
-  if (stufe >= 4) {
-    digitalWrite(PIN_STATUS_LED, zuWeit ? HIGH : LOW);
-  }
-
-  // --- Stufe 5: Motor vibriert bei "zu weit" ---
-  if (stufe >= 5) {
-    motorSetzen(zuWeit);
+  if (stufe >= 7) {
+    produktZyklus(jetzt);            // Stufe 7 und 8: echte Logik (stufen_7_8.ino)
+  } else if (stufe >= 3) {
+    stufenZyklus(jetzt, alleOk);     // Stufe 3 bis 6
   }
 
   datenzeileSenden(jetzt);
 }
 
+// Stufe 3 bis 6: Winkel, Referenz, Grenzwert, LED und Motor.
+void stufenZyklus(uint32_t jetzt, bool alleOk) {
+  if (alleOk) {
+    winkel = winkelEinfach(imu[0].neigung, imu[1].neigung);
+  }
+  float winkelMitGyro = 0.0f;
+  if (stufe == 6) {
+    winkelMitGyro = gyroWinkelRechnen(alleOk);
+  }
+  if (referenzLaeuft) {
+    if (stufe == 6 && alleOk) gyroFehlerSammeln();
+    referenzWeiter(alleOk);
+    if (stufe == 6 && !referenzLaeuft && alleOk) gyroFehlerUebernehmen();
+  }
+
+  // Ab Stufe 6 zählt der Winkel mit Gyro. Die einfache Rechnung geht als Vergleich ans GUI.
+  float winkelEinfachJetzt = winkel;
+  if (stufe == 6) {
+    winkel = winkelMitGyro;
+  }
+  if (alleOk && referenzDa && !referenzLaeuft) {
+    abweichung = abweichungGrad(winkel, referenzGrad);
+    zuWeit = grenzwertPruefen(grenzwertZustand, abweichung, jetzt,
+                              GRENZWERT_GRAD, HYSTERESE_GRAD, ENTPRELL_MS);
+    if (stufe == 6) {
+      vergleichSenden(abweichungGrad(winkelEinfachJetzt, referenzGrad));
+    }
+  } else {
+    grenzwertZustand = GrenzwertZustand{};  // ohne gültige Messung kein Alarm
+  }
+
+  // ab Stufe 4: LED zeigt "zu weit". Ab Stufe 5: Motor vibriert.
+  if (stufe >= 4) {
+    digitalWrite(PIN_STATUS_LED, zuWeit ? HIGH : LOW);
+  }
+  if (stufe >= 5) {
+    motorSetzen(zuWeit);
+  }
+}
+
 // Startet die Referenz-Messung (ab Stufe 3): 1 Sekunde lang Winkel sammeln.
 void referenzStarten() {
+  if (stufe >= 7) {
+    produktBestaetigen(millis());   // Taste oder Enter = Einmessen
+    return;
+  }
   if (stufe < 3 || referenzLaeuft) {
     return;
   }
@@ -320,10 +364,15 @@ void referenzWeiter(bool alleOk) {
     ereignisSenden("Referenz abgebrochen - IMU antwortet nicht");
     return;
   }
-  referenzSumme += winkel;
+  // Mittelwert über den Sprung bei +-180 Grad hinweg: nicht die Winkel selbst addieren,
+  // sondern ihren Abstand zum ersten Winkel (der ist immer klein).
+  if (referenzZaehler == 0) {
+    referenzErster = winkel;
+  }
+  referenzSumme += winkelNormieren(winkel - referenzErster);
   referenzZaehler++;
   if (referenzZaehler >= REFERENZ_ANZAHL) {
-    referenzGrad = referenzSumme / REFERENZ_ANZAHL;
+    referenzGrad = winkelNormieren(referenzErster + referenzSumme / REFERENZ_ANZAHL);
     referenzDa = true;
     referenzLaeuft = false;
     // Winkel in Zehntelgrad als ganze Zahl, dann mit Komma schreiben (z. B. -123 -> "-12.3")
@@ -338,6 +387,7 @@ void referenzWeiter(bool alleOk) {
 
 // Welcher Zustand gilt gerade? (Nummer für die D-Zeile)
 uint8_t zustandBestimmen() {
+  if (stufe >= 7) return produktZustand();
   for (int i = 0; i < anzahlImus(); i++) {
     if (!imu[i].ok) return ZUSTAND_IMU_FEHLER;
   }
@@ -384,7 +434,10 @@ void nullpunktWeiter(int i, bool ok, float rohNeigung) {
     ereignisSenden("Null setzen abgebrochen - IMU antwortet nicht");
     return;
   }
-  nullSummeNeigung += rohNeigung;
+  if (nullZaehler == 0) {
+    nullErsteNeigung = rohNeigung;
+  }
+  nullSummeNeigung += winkelNormieren(rohNeigung - nullErsteNeigung);  // wie bei der Referenz
   nullSummeGx += imu[i].gx / GYRO_PRO_GRAD;
   nullSummeGy += imu[i].gy / GYRO_PRO_GRAD;
   nullSummeGz += imu[i].gz / GYRO_PRO_GRAD;
@@ -394,7 +447,7 @@ void nullpunktWeiter(int i, bool ok, float rohNeigung) {
   }
 
   // Fertig: Mittelwerte als neuen Nullpunkt übernehmen.
-  imu[i].neigungNull = nullSummeNeigung / NULLPUNKT_ANZAHL;
+  imu[i].neigungNull = winkelNormieren(nullErsteNeigung + nullSummeNeigung / NULLPUNKT_ANZAHL);
   imu[i].gxNull = nullSummeGx / NULLPUNKT_ANZAHL;
   imu[i].gyNull = nullSummeGy / NULLPUNKT_ANZAHL;
   imu[i].gzNull = nullSummeGz / NULLPUNKT_ANZAHL;
@@ -492,7 +545,7 @@ void imuMessen(int i) {
   if (!imu[i].ok) {
     imuStarten(IMU_ADRESSE[i]);   // war weg oder schlief: zuerst aufwecken
   }
-  bool antwortet = imuLesen(IMU_ADRESSE[i], imu[i]);
+  bool antwortet = imuLesen(IMU_ADRESSE[i], imu[i], SCHARNIER_ACHSE[i]);
 
   // Antwortet sie, schläft aber? Dann aufwecken. Diese Messung ist ungültig.
   bool schlief = antwortet && imuSchlaeft(IMU_ADRESSE[i], imu[i]);
@@ -514,7 +567,7 @@ void imuMessen(int i) {
   // Null setzen braucht die ROHE Neigung. Danach den Nullpunkt abziehen.
   nullpunktWeiter(i, ok, imu[i].neigung);
   if (ok) {
-    imu[i].neigung = imu[i].neigung - imu[i].neigungNull;
+    imu[i].neigung = winkelNormieren(imu[i].neigung - imu[i].neigungNull);
   }
 
   if (antwortet != imu[i].antwortet) {
@@ -536,7 +589,7 @@ int16_t bytesZuZahl() {
 
 // Liest Beschleunigung und Gyro einer IMU (14 Bytes ab Register 0x3B).
 // true = hat geklappt, die Werte stehen dann in "daten".
-bool imuLesen(uint8_t adresse, ImuDaten &daten) {
+bool imuLesen(uint8_t adresse, ImuDaten &daten, int scharnierAchse) {
   Wire.beginTransmission(adresse);
   Wire.write(MPU_REG_DATEN);
   if (Wire.endTransmission(false) != 0) {
@@ -560,7 +613,7 @@ bool imuLesen(uint8_t adresse, ImuDaten &daten) {
   daten.gz = bytesZuZahl();
 
   // Die Neigung braucht keine Umrechnung in g: Es zählt nur das Verhältnis von x, y, z.
-  daten.neigung = neigungGrad((float)daten.ax, (float)daten.ay, (float)daten.az);
+  daten.neigung = neigungGrad((float)daten.ax, (float)daten.ay, (float)daten.az, scharnierAchse);
   return true;
 }
 
@@ -636,7 +689,7 @@ void tasteLesen(uint32_t jetzt) {
   }
 }
 
-// Liest Zeichen vom PC: '1' bis '5' = Stufe wechseln, Enter = Referenz setzen,
+// Liest Zeichen vom PC: '1' bis '8' = Stufe wechseln, Enter = Referenz setzen,
 // 'a' = IMU 1 null setzen, 'b' = IMU 2 null setzen.
 void serialLesen() {
   int gelesen = 0;
@@ -673,6 +726,11 @@ void ereignisSenden(const char *text) {
   char zeile[80];
   snprintf(zeile, sizeof(zeile), "E,%.70s\n", text);
   zeileSenden(zeile);
+}
+
+// Gleiche Funktion für Texte mit F("..."), damit stufe_6_gyro.ino auf Feather und Uno gleich ist.
+void ereignisSenden(const __FlashStringHelper *text) {
+  ereignisSenden(reinterpret_cast<const char *>(text));
 }
 
 // Rundet auf eine ganze Zahl (z. B. für Zehntelgrad: 12.34 Grad x 10 = 123).
