@@ -38,7 +38,7 @@
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
-const float GRENZWERT_PROZENT = 5.0f;   // ab so viel Abweichung ist es "zu weit"
+const float GRENZWERT_PROZENT = 3.0f;   // ab so viel Abweichung ist es "zu weit"
 const float HYSTERESE_PROZENT = 2.0f;   // "zu weit" endet erst unter Grenzwert - Hysterese
 const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein
 const uint32_t MINDEST_AN_MS = 500;     // einmal an, bleibt der Alarm mindestens so lange an

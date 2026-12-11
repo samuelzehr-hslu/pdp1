@@ -32,7 +32,7 @@ const float EINMESS_RUHE_PROZENT = 3.0f;   // max - min höchstens 3 % vom Mitte
 // Grenzwert (AK-7)
 const float GRENZWERT_MIN_PROZENT = 0.0f;
 const float GRENZWERT_MAX_PROZENT = 20.0f;
-const float GRENZWERT_VORGABE_PROZENT = 5.0f;
+const float GRENZWERT_VORGABE_PROZENT = 3.0f;
 
 // Serielle Eingabe (AK-13): höchstens so viele Zeichen pro Zeile
 const uint8_t SERIAL_MAX_ZEICHEN = 64;
