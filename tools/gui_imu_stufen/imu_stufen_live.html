@@ -46,6 +46,7 @@
   }
   h1 { font-size: 1.3rem; margin: 0 0 12px; }
   .knoepfe { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .board-wahl { align-items: center; }
   button {
     font: inherit;
     padding: 8px 16px;
@@ -115,6 +116,13 @@
 <body>
 <h1>JointSense Prototyp 1 (IMUs) – Stufen-Test</h1>
 
+<!-- Auf welchem Board wird getestet? Ändert Texte (Pins, LED, Sketch) und die Anzahl Stufen. -->
+<div class="knoepfe board-wahl">
+  <span class="name">Ich teste auf:</span>
+  <button id="knopfBoard_uno">Arduino Uno</button>
+  <button id="knopfBoard_feather">Feather RP2040</button>
+</div>
+
 <div class="knoepfe">
   <button id="knopfVerbinden">Verbinden</button>
   <button id="knopfReferenz" disabled>Referenz setzen</button>
@@ -157,7 +165,7 @@
   <div class="karte" id="karteWinkel"><div class="name">Winkel (Unterarm − Oberarm)</div><div class="wert" id="anzeigeWinkel">–</div></div>
   <div class="karte" id="karteAbweichung"><div class="name">Abweichung</div><div class="wert" id="anzeigeAbweichung">–</div></div>
   <div class="karte" id="karteAlarm"><div class="name">Zu weit (Alarm)</div><div class="wert" id="anzeigeAlarm">–</div></div>
-  <div class="karte" id="karteLed"><div class="name">Rote LED auf dem Feather</div><div class="wert" id="anzeigeLed">–</div></div>
+  <div class="karte" id="karteLed"><div class="name" id="nameLed">LED</div><div class="wert" id="anzeigeLed">–</div></div>
   <div class="karte" id="karteMotor"><div class="name">Motor</div><div class="wert" id="anzeigeMotor">–</div></div>
   <div class="karte"><div class="name">Datenrate (Zeilen/s)</div><div class="wert" id="anzeigeRate">0</div></div>
 </div>
@@ -185,7 +193,48 @@ const ZUSTANDSTEXTE = ["Keine Referenz", "Bereit", "Referenz läuft", "IMU-Fehle
                        "Einmessen: still halten", "Einmessen: Knopf drücken", "Einmessen: Arm frei bewegen",
                        "Lage wird gesucht"];
 
-// Namen und Checklisten der Stufen. Stufe 1-8 schickt tools/imu_stufen (S-Zeile). 0 = anderer Code.
+// Alle Unterschiede zwischen den beiden Boards stehen hier.
+// In den Checklisten unten werden {taste}, {led}, {sketch} und {motorCheck} damit ersetzt.
+const BOARDS = {
+  feather: {
+    name: "Feather",
+    sketch: "tools/imu_stufen/imu_stufen.ino",
+    sda: "SDA (GPIO 2)",
+    scl: "SCL (GPIO 3)",
+    taste: "D5",
+    led: "Rote LED auf dem Feather",
+    motorCheck: "Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 5 nochmals drücken)",
+    maxStufe: 8
+  },
+  uno: {
+    name: "Uno",
+    sketch: "tools/imu_stufen_uno/imu_stufen_uno.ino",
+    sda: "A4",
+    scl: "A5",
+    taste: "D2",
+    led: "LED «L» auf dem Uno",
+    motorCheck: "Motortreiber an D9 (IN1) und D8 (IN2). «Kein DRV2605L» ist dann normal",
+    maxStufe: 6
+  }
+};
+let boardWahl = "feather";   // "feather" oder "uno"
+
+// Das gewählte Board (ein Eintrag aus BOARDS).
+function board() {
+  return BOARDS[boardWahl];
+}
+
+// Wählt das Board. Unbekannte Namen werden ignoriert.
+function boardWaehlen(name) {
+  if (name === "feather" || name === "uno") boardWahl = name;
+}
+
+// Setzt die Angaben des gewählten Boards in einen Text ein, z. B. "{taste}" -> "D2".
+function boardText(text) {
+  return text.replace(/\{(taste|led|sketch|motorCheck)\}/g, function (_, feld) { return board()[feld]; });
+}
+
+// Namen und Checklisten der Stufen. Die Stufe schickt das Board (S-Zeile). 0 = anderer Code.
 const STUFEN_NAMEN = { 0: "anderer Code", 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED",
                        5: "Motor", 6: "Gyro", 7: "Einmessen", 8: "Sicherheit" };
 const STUFEN_CHECKLISTEN = {
@@ -204,9 +253,9 @@ const STUFEN_CHECKLISTEN = {
       "Überstrecken: Abweichung steigt (positiv!), ab dem Grenzwert wird «Zu weit» rot",
       "Zurück: «Zu weit» geht erst unter Grenzwert − Hysterese aus",
       "Beugen: Abweichung wird negativ, kein Alarm"],
-  4: ["Taste an D5 drücken: Ereignis «Taste gedrueckt» und neue Referenz",
-      "Rote LED auf dem Feather leuchtet genau dann, wenn «Zu weit» rot ist"],
-  5: ["Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 5 nochmals drücken)",
+  4: ["Taste an {taste} drücken: Ereignis «Taste gedrueckt» und neue Referenz",
+      "{led} leuchtet genau dann, wenn «Zu weit» rot ist"],
+  5: ["{motorCheck}",
       "Überstrecken: Motor vibriert", "Zurück: Motor hört auf",
       "Stufe wechseln: Motor ist sofort aus"],
   6: ["«Referenz setzen» drücken und 1 s still halten (dabei misst der Gyro auch seinen Fehler)",
@@ -224,7 +273,7 @@ const STUFEN_CHECKLISTEN = {
       "Kabel wieder einstecken: nach höchstens 5 s «Bereit»",
       "Danach überstrecken: Motor warnt wieder"],
   0: ["Auf dem Board läuft ein anderer Code (z. B. jointsense_flex).",
-      "Für die Stufen: tools/imu_stufen/imu_stufen.ino hochladen (Uno: tools/imu_stufen_uno)."]
+      "Für die Stufen: {sketch} hochladen."]
 };
 
 // ---------- Daten ----------
@@ -393,7 +442,7 @@ function aktuelleStufe() {
 // Text für die Stufen-Anzeige, z. B. "Aktuelle Stufe: 2 – IMU 2 Unterarm".
 function stufeText() {
   const s = aktuelleStufe();
-  if (s === null) return "Aktuelle Stufe: warte auf den Feather …";
+  if (s === null) return "Aktuelle Stufe: warte auf den " + board().name + " …";
   return "Aktuelle Stufe: " + s + " – " + STUFEN_NAMEN[s];
 }
 
@@ -414,7 +463,7 @@ function imuHinweis(nummer, imu) {
   if (imu.ok === null) return "";
   if (!imu.ok) {
     const ad0 = nummer === 0 ? "GND" : "3V3";
-    return "Antwortet nicht: SDA → SDA (GPIO 2), SCL → SCL (GPIO 3), VCC → 3V3, GND und AD0 → " + ad0 + " prüfen. "
+    return "Antwortet nicht: SDA → " + board().sda + ", SCL → " + board().scl + ", VCC → 3V3, GND und AD0 → " + ad0 + " prüfen. "
          + "Danach die Stufe nochmals drücken.";
   }
   if (imu.ax === 0 && imu.ay === 0 && imu.az === 0) {
@@ -555,8 +604,8 @@ function aufzeichnungDaten(jetztMs) {
 function aufzeichnungZeileMerken(zeile, jetztMs) {
   if (!aufzeichnung.laeuft) return;
   if (zeile.startsWith("D,")) aufzeichnungDaten(jetztMs);
-  else if (zeile.startsWith("E,")) aufzeichnungAktion("Feather: " + daten.ereignis, jetztMs);
-  else if (zeile.startsWith("S,")) aufzeichnungAktion("Feather meldet Stufe " + daten.stufe, jetztMs);
+  else if (zeile.startsWith("E,")) aufzeichnungAktion(board().name + ": " + daten.ereignis, jetztMs);
+  else if (zeile.startsWith("S,")) aufzeichnungAktion(board().name + " meldet Stufe " + daten.stufe, jetztMs);
   // G-Zeilen (Einstellungen) werden nicht aufgezeichnet
 }
 
@@ -593,7 +642,8 @@ function csvText() {
 // Für Tests auf dem PC (node). Im Browser passiert hier nichts.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { zeileVerarbeiten, textVerarbeiten, datenrate, aktuelleStufe, stufeText,
-                     imuHinweis, betrag, daten, ZUSTANDSTEXTE, STUFEN_NAMEN,
+                     imuHinweis, betrag, daten, ZUSTANDSTEXTE, STUFEN_NAMEN, STUFEN_CHECKLISTEN,
+                     BOARDS, board, boardWaehlen, boardText,
                      aufzeichnung, aufzeichnungStarten, aufzeichnungStoppen, aufzeichnungAktion,
                      aufzeichnungZeitPruefen, csvText, testnameSicher, dateiName,
                      AUFZEICHNUNG_KOPF, AUFZEICHNUNG_MAX_MS, AUFZEICHNUNG_MAX_ZEILEN };
@@ -688,11 +738,11 @@ if (typeof document !== "undefined") {
     meldungZeigen("Verbindung beendet. Zum Neu-Verbinden «Verbinden» drücken.");
   }
 
-  // Schickt Text an den Feather. Nur, wenn der Stufen-Test läuft (S-Zeile gesehen).
+  // Schickt Text an das Board. Nur, wenn der Stufen-Test läuft (S-Zeile gesehen).
   async function senden(text, meldungDanach) {
     if (!schreiber) return;
     if (daten.stufe === null) {
-      meldungZeigen("Das geht nur mit tools/imu_stufen/imu_stufen.ino auf dem Feather.");
+      meldungZeigen("Das geht nur mit " + board().sketch + " auf dem " + board().name + ".");
       return;
     }
     try {
@@ -861,6 +911,29 @@ if (typeof document !== "undefined") {
     }
   });
 
+  // ---------- Board-Auswahl ----------
+  // Zeigt, welches Board gewählt ist, und passt die festen Texte an.
+  function boardAnzeigen() {
+    for (const name of Object.keys(BOARDS)) {
+      document.getElementById("knopfBoard_" + name).className = name === boardWahl ? "aktiv" : "";
+    }
+    document.getElementById("nameLed").textContent = board().led;
+    if (schreiber === null) {
+      meldungZeigen("Noch nicht verbunden. Knopf «Verbinden» drücken und den " + board().name + " auswählen.");
+    }
+  }
+  // Die Wahl merkt sich der Browser. Klappt das nicht, geht alles trotzdem.
+  try { boardWaehlen(window.localStorage.getItem("imuStufenBoard")); } catch (e) { /* egal */ }
+  for (const name of Object.keys(BOARDS)) {
+    document.getElementById("knopfBoard_" + name).addEventListener("click", function () {
+      boardWaehlen(name);
+      try { window.localStorage.setItem("imuStufenBoard", name); } catch (e) { /* egal */ }
+      aufzeichnungAktion("GUI: Board " + board().name + " gewählt", Date.now());
+      boardAnzeigen();
+    });
+  }
+  boardAnzeigen();
+
   knopfVerbinden.addEventListener("click", verbinden);
   knopfReferenz.addEventListener("click", referenzSetzen);
   document.getElementById("knopfNull0").addEventListener("click", function () { nullSetzen(0); });
@@ -992,7 +1065,7 @@ if (typeof document !== "undefined") {
   }
 
   // Stufen-Teil auffrischen: Stufen-Text, Knöpfe, welche Karten sichtbar sind, Checkliste.
-  let gezeigteChecklisteStufe = null;  // für welche Stufe die Checkliste gerade aufgebaut ist
+  let gezeigteCheckliste = null;  // für welches Board und welche Stufe die Checkliste gerade aufgebaut ist
   function stufenAuffrischen() {
     const s = aktuelleStufe();
     const verbunden = schreiber !== null;
@@ -1001,17 +1074,21 @@ if (typeof document !== "undefined") {
     document.getElementById("anzeigeStufe").textContent = verbunden ? stufeText() : "Aktuelle Stufe: –";
     let hinweis = "Noch nicht verbunden.";
     if (verbunden && s === 0) {
-      hinweis = "Auf dem Board läuft ein anderer Code (z. B. jointsense_flex). Für die Stufen zuerst tools/imu_stufen/imu_stufen.ino hochladen.";
+      hinweis = "Auf dem Board läuft ein anderer Code (z. B. jointsense_flex). Für die Stufen zuerst " + board().sketch + " hochladen.";
     } else if (verbunden && s === null) {
-      hinweis = "Verbunden, warte auf die erste Meldung vom Feather …";
+      hinweis = "Verbunden, warte auf die erste Meldung vom " + board().name + " …";
     } else if (verbunden) {
       hinweis = "Stufen-Test läuft. Mit den Knöpfen wechseln (kein neues Hochladen nötig).";
+    }
+    if (boardWahl === "uno") {
+      hinweis += " Stufe 7 und 8 gibt es auf dem Uno nicht (dafür jointsense/jointsense.ino hochladen).";
     }
     document.getElementById("stufeHinweis").textContent = hinweis;
 
     // Stufen-Knöpfe: nur im Stufen-Test, die aktive Stufe hervorgehoben
     for (let nummer = 1; nummer <= 8; nummer++) {
       const knopf = document.getElementById("knopfStufe" + nummer);
+      knopf.hidden = nummer > board().maxStufe;
       knopf.disabled = !stufenTest;
       knopf.className = (stufenTest && s === nummer) ? "aktiv" : "";
     }
@@ -1036,9 +1113,10 @@ if (typeof document !== "undefined") {
     if (st >= 6) titel += " Blau = " + (st === 6 ? "mit Gyro" : "Firmware-Logik") + ", orange = nur Beschleunigung (Vergleich).";
     document.getElementById("diagrammTitel").textContent = titel;
 
-    // Checkliste nur neu aufbauen, wenn die Stufe wechselt (sonst gehen die Häkchen verloren)
-    if (gezeigteChecklisteStufe !== s) {
-      gezeigteChecklisteStufe = s;
+    // Checkliste nur neu aufbauen, wenn Stufe oder Board wechseln (sonst gehen die Häkchen verloren)
+    const checklisteSchluessel = boardWahl + " " + s;
+    if (gezeigteCheckliste !== checklisteSchluessel) {
+      gezeigteCheckliste = checklisteSchluessel;
       const liste = document.getElementById("checkliste");
       liste.textContent = "";
       for (const punkt of (s === null ? [] : STUFEN_CHECKLISTEN[s])) {
@@ -1046,7 +1124,7 @@ if (typeof document !== "undefined") {
         const label = document.createElement("label");
         const kasten = document.createElement("input");
         kasten.type = "checkbox";
-        label.append(kasten, " " + punkt);
+        label.append(kasten, " " + boardText(punkt));
         eintrag.append(label);
         liste.append(eintrag);
       }

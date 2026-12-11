@@ -1,4 +1,4 @@
-# GUI für den IMU-Stufen-Test (Feather RP2040)
+# GUI für den IMU-Stufen-Test (Arduino Uno oder Feather RP2040)
 
 Mit `imu_stufen_live.html` siehst du im Browser live, was die beiden IMUs messen, und kannst die Stufe wechseln.
 Das GUI ist **eine einzige Datei** und braucht **kein Internet**. Es gehört zum Sketch `tools/imu_stufen/imu_stufen.ino` (Feather) und passt auch zur Uno-Version `tools/imu_stufen_uno/imu_stufen_uno.ino`.
@@ -8,16 +8,20 @@ Für den alten Uno-Code (`jointsense/jointsense.ino`) gibt es das GUI `tools/gui
 ## Was du brauchst
 
 - **Chrome** oder **Edge** (nur diese Browser können «Web Serial», also mit einem USB-Gerät reden).
-- Den Feather RP2040 mit `tools/imu_stufen/imu_stufen.ino` (hochladen macht ein Mensch).
+- Eines der beiden Boards mit dem passenden Sketch (hochladen macht ein Mensch):
+  - Arduino Uno: `tools/imu_stufen_uno/imu_stufen_uno.ino`
+  - Feather RP2040: `tools/imu_stufen/imu_stufen.ino`
 - Ein USB-Kabel, das Daten überträgt.
 
 ## So geht's
 
-1. Feather per USB anstecken. **Seriellen Monitor der Arduino IDE schliessen.**
+1. Board per USB anstecken. **Seriellen Monitor der Arduino IDE schliessen.**
 2. `imu_stufen_live.html` doppelklicken (falls ein anderer Browser aufgeht: Rechtsklick → «Öffnen mit» → Chrome oder Edge).
-3. **«Verbinden»** drücken und den Feather auswählen (oft «USB Serial Device» oder «Feather RP2040»).
-4. Oben steht die Stufe, die gerade läuft, z. B. **«Aktuelle Stufe: 1 – IMU 1 Oberarm»**. Der Feather startet beim Verbinden nicht neu.
-5. Mit den Knöpfen **Stufe 1 bis 8** wechseln (Uno: nur 1 bis 6). Die Anleitung zu den Stufen steht in `tools/imu_stufen/README.md`.
+3. Oben bei **«Ich teste auf»** das Board wählen: **Arduino Uno** oder **Feather RP2040**. Der Browser merkt sich die Wahl.
+   Danach passen die Pin-Namen, die Checklisten und die Anzahl Stufen zum Board.
+4. **«Verbinden»** drücken und das Board auswählen (Uno: «Arduino Uno», Feather: oft «USB Serial Device»).
+5. Darunter steht die Stufe, die gerade läuft, z. B. **«Aktuelle Stufe: 1 – IMU 1 Oberarm»**. Der Uno startet beim Verbinden neu, der Feather nicht.
+6. Mit den Knöpfen die Stufe wechseln (Uno: 1 bis 6, Feather: 1 bis 8). Die Anleitung zu den Stufen steht in `tools/imu_stufen/README.md`.
 
 ## Was du siehst
 
