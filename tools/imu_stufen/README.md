@@ -9,7 +9,7 @@ Denselben Test gibt es auch für den **Arduino Uno / Nano**: `tools/imu_stufen_u
 |---|---|---|
 | 1 IMU 1 Oberarm | nur IMU 1 (`0x68`): Beschleunigung, Gyro, Neigung | Wird sie gefunden? Welcher Chip (WHO_AM_I)? Still = 1.00 g? Neigung stimmt beim Kippen? |
 | 2 IMU 2 Unterarm | + IMU 2 (`0x69`) | Wird sie gefunden? Bewegt sich beim Kippen von IMU 2 nur ihre Linie (nicht vertauscht)? |
-| 3 Grenzwert | Winkel = Neigung Unterarm − Neigung Oberarm, Referenz setzen, Grenzwert 3° mit Hysterese 2° | Wird «Zu weit» beim Überstrecken rot? Ist die Abweichung beim Überstrecken **positiv**? |
+| 3 Grenzwert | Winkel = Neigung Unterarm − Neigung Oberarm, Referenz setzen, Grenzwert 1° mit Hysterese 2° (aus erst unter −1°, also leicht beugen) | Wird «Zu weit» beim Überstrecken rot? Ist die Abweichung beim Überstrecken **positiv**? |
 | 4 Taste + LED | Taste D5 setzt die Referenz, **rote LED auf dem Feather** leuchtet bei «zu weit» | Reagiert die Taste? Leuchtet die LED zur gleichen Zeit wie «Zu weit» im GUI? |
 | 5 Motor | DRV2605L, Motor vibriert bei «zu weit» | Wird der DRV2605L gefunden? Vibriert der Motor? Hört er wieder auf? |
 | 6 Gyro | Winkel aus Beschleunigung **und** Gyro | Bleibt der Winkel bei Rucken ruhiger? Läuft er nach 1 Minute weg? |

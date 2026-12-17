@@ -164,6 +164,7 @@
   <div class="karte" id="karteZustand"><div class="name">Zustand</div><div class="wert" id="anzeigeZustand">–</div></div>
   <div class="karte" id="karteWinkel"><div class="name">Winkel (Unterarm − Oberarm)</div><div class="wert" id="anzeigeWinkel">–</div></div>
   <div class="karte" id="karteAbweichung"><div class="name">Abweichung</div><div class="wert" id="anzeigeAbweichung">–</div></div>
+  <div class="karte" id="karteGrenzwert"><div class="name">Grenzwert (vom Board)</div><div class="wert" id="anzeigeGrenzwert">–</div></div>
   <div class="karte" id="karteAlarm"><div class="name">Zu weit (Alarm)</div><div class="wert" id="anzeigeAlarm">–</div></div>
   <div class="karte" id="karteLed"><div class="name" id="nameLed">LED</div><div class="wert" id="anzeigeLed">–</div></div>
   <div class="karte" id="karteMotor"><div class="name">Motor</div><div class="wert" id="anzeigeMotor">–</div></div>
@@ -234,9 +235,35 @@ function boardText(text) {
   return text.replace(/\{(taste|led|sketch|motorCheck)\}/g, function (_, feld) { return board()[feld]; });
 }
 
+// Gradwert als kurzer Text, z. B. 1 -> "1°", -1 -> "−1°", 2.5 -> "2.5°".
+function gradText(wert) {
+  const gerundet = Math.round(wert * 10) / 10;
+  const text = Number.isInteger(gerundet) ? String(Math.abs(gerundet)) : Math.abs(gerundet).toFixed(1);
+  return (gerundet < 0 ? "−" : "") + text + "°";
+}
+
+// Ersetzt {grenz} und {aus} in einem Checklisten-Text durch die Werte vom Board (G-Zeile).
+// Ohne G-Zeile steht dort ein Wort statt einer Zahl (das GUI rät keine Zahl).
+function einstellungText(text) {
+  const g = daten.grenzwertGrad;
+  const h = daten.hystereseGrad;
+  const grenz = g === null ? "dem Grenzwert" : gradText(g);
+  const aus = (g === null || h === null) ? "Grenzwert − Hysterese" : gradText(g - h);
+  return text.replace("{grenz}", grenz).replace("{aus}", aus);
+}
+
+// Text für die Karte «Grenzwert», z. B. "1° · aus unter −1°". "–" = noch keine G-Zeile.
+function grenzwertKarteText() {
+  const g = daten.grenzwertGrad;
+  const h = daten.hystereseGrad;
+  if (g === null || h === null) return "–";
+  return gradText(g) + " · aus unter " + gradText(g - h);
+}
+
 // Namen und Checklisten der Stufen. Die Stufe schickt das Board (S-Zeile). 0 = anderer Code.
 const STUFEN_NAMEN = { 0: "anderer Code", 1: "IMU 1 Oberarm", 2: "IMU 2 Unterarm", 3: "Grenzwert", 4: "Taste + LED",
                        5: "Motor", 6: "Gyro", 7: "Einmessen", 8: "Sicherheit" };
+// {grenz} und {aus} kommen vom Board (G-Zeile), siehe einstellungText().
 const STUFEN_CHECKLISTEN = {
   1: ["Ereignis «IMU 1 (Oberarm) gefunden – WHO_AM_I 0x..»: Wert notieren (0x68 = MPU6050, 0x70 = MPU6500)",
       "Datenrate etwa 50",
@@ -250,13 +277,13 @@ const STUFEN_CHECKLISTEN = {
       "Am Arm: welche IMU-Achse zeigt entlang dem Arm? Beim Beugen ändern sich beide Neigungen",
       "IMU 2 still halten, «IMU 2 null setzen»: danach Neigung und Gyro von IMU 2 etwa 0"],
   3: ["Arm gestreckt, «Referenz setzen» drücken, Zustand wird «Bereit»",
-      "Überstrecken: Abweichung steigt (positiv!), ab dem Grenzwert wird «Zu weit» rot",
-      "Zurück: «Zu weit» geht erst unter Grenzwert − Hysterese aus",
+      "Überstrecken: Abweichung steigt (positiv!), ab {grenz} wird «Zu weit» rot",
+      "Zurück: «Zu weit» geht erst unter {aus} aus",
       "Beugen: Abweichung wird negativ, kein Alarm"],
   4: ["Taste an {taste} drücken: Ereignis «Taste gedrueckt» und neue Referenz",
       "{led} leuchtet genau dann, wenn «Zu weit» rot ist"],
   5: ["{motorCheck}",
-      "Überstrecken: Motor vibriert", "Zurück: Motor hört auf",
+      "Überstrecken: Motor vibriert", "Zurück unter {aus}: Motor hört auf",
       "Stufe wechseln: Motor ist sofort aus"],
   6: ["«Referenz setzen» drücken und 1 s still halten (dabei misst der Gyro auch seinen Fehler)",
       "Überstrecken: Motor vibriert, zurück: Motor hört auf (wie Stufe 5)",
@@ -283,9 +310,9 @@ function leereImu() {
 }
 
 const daten = {
-  grenzwertGrad: 3.0,       // aus der G-Zeile
-  hystereseGrad: 2.0,
-  motorStaerke: 200,
+  grenzwertGrad: null,      // aus der G-Zeile, null = noch keine G-Zeile (dann zeigt das GUI «–»)
+  hystereseGrad: null,
+  motorStaerke: null,
   imu: [leereImu(), leereImu()],
   winkel: null,
   abweichung: null,
@@ -1022,7 +1049,8 @@ if (typeof document !== "undefined") {
       return;
     }
     // Y-Bereich: mindestens -10° bis Grenzwert + 10°, wächst mit den Werten
-    let yMin = -10, yMax = daten.grenzwertGrad + 10;
+    const grenzwert = daten.grenzwertGrad;   // null = noch keine G-Zeile, dann keine rote Linie
+    let yMin = -10, yMax = (grenzwert === null ? 0 : grenzwert) + 10;
     for (const p of daten.punkte) {
       for (const wert of [p.abweichung, p.einfach]) {
         if (wert === null) continue;
@@ -1036,7 +1064,7 @@ if (typeof document !== "undefined") {
     const linien = [];
     if (s >= 6) linien.push({ feld: "einfach", farbe: "--linie2" });   // Vergleich (liegt unten)
     linien.push({ feld: "abweichung", farbe: "--linie" });
-    diagrammZeichnen(yMin, yMax, schritt, daten.grenzwertGrad, linien);
+    diagrammZeichnen(yMin, yMax, schritt, grenzwert, linien);
   }
 
   // Eine IMU-Karte auffrischen.
@@ -1100,6 +1128,8 @@ if (typeof document !== "undefined") {
     document.getElementById("karteZustand").hidden = st < 3;
     document.getElementById("karteWinkel").hidden = st < 3;
     document.getElementById("karteAbweichung").hidden = st < 3;
+    document.getElementById("karteGrenzwert").hidden = st < 3;
+    document.getElementById("anzeigeGrenzwert").textContent = grenzwertKarteText();
     document.getElementById("karteAlarm").hidden = st < 3;
     document.getElementById("karteLed").hidden = st < 4;
     document.getElementById("karteMotor").hidden = st < 5;
@@ -1113,8 +1143,9 @@ if (typeof document !== "undefined") {
     if (st >= 6) titel += " Blau = " + (st === 6 ? "mit Gyro" : "Firmware-Logik") + ", orange = nur Beschleunigung (Vergleich).";
     document.getElementById("diagrammTitel").textContent = titel;
 
-    // Checkliste nur neu aufbauen, wenn Stufe oder Board wechseln (sonst gehen die Häkchen verloren)
-    const checklisteSchluessel = boardWahl + " " + s;
+    // Checkliste nur neu aufbauen, wenn Stufe, Board oder die Werte vom Board wechseln
+    // (sonst gehen die Häkchen verloren)
+    const checklisteSchluessel = boardWahl + " " + s + " " + daten.grenzwertGrad + " " + daten.hystereseGrad;
     if (gezeigteCheckliste !== checklisteSchluessel) {
       gezeigteCheckliste = checklisteSchluessel;
       const liste = document.getElementById("checkliste");
@@ -1124,7 +1155,7 @@ if (typeof document !== "undefined") {
         const label = document.createElement("label");
         const kasten = document.createElement("input");
         kasten.type = "checkbox";
-        label.append(kasten, " " + boardText(punkt));
+        label.append(kasten, " " + einstellungText(boardText(punkt)));
         eintrag.append(label);
         liste.append(eintrag);
       }

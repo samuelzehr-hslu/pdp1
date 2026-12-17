@@ -33,6 +33,7 @@ Für den alten Uno-Code (`jointsense/jointsense.ino`) gibt es das GUI `tools/gui
 | «IMU 1/2 null setzen» | IMU 1 s still halten. Danach zeigt sie in dieser Lage Neigung 0 und Gyro 0. Löscht die Referenz |
 | Winkel (ab Stufe 3) | Neigung Unterarm − Neigung Oberarm |
 | Abweichung (ab Stufe 3) | Winkel minus Referenz. **Positiv = Richtung Überstreckung** |
+| Grenzwert (ab Stufe 3) | Grenzwert und ab wann der Alarm wieder ausgeht (Grenzwert − Hysterese), so wie es im laufenden Code steht. «–» = Board hat noch keine Einstellungen geschickt |
 | Zu weit / LED / Motor | Alarm (LED = rote LED auf dem Feather, ab Stufe 4, Motor ab Stufe 5). Stufe 8 bei IMU-Ausfall: «Fehlermuster» |
 | Diagramm | Stufe 1–2: Neigung der IMUs (blau = Oberarm, orange = Unterarm). Ab Stufe 3: Abweichung mit Grenzwert-Linie. Ab Stufe 6 zusätzlich orange = nur Beschleunigung (zum Vergleich) |
 
@@ -54,6 +55,7 @@ Der Feather schickt Textzeilen mit 115200 Baud:
 
 - `S,<stufe 1-8>`: welche Stufe läuft
 - `G,<grenzwert x10>,<hysterese x10>,<motorstärke 0-127>`
+  Grenzwert, Hysterese und die Zahlen in der Checkliste kommen **nur** aus dieser Zeile. Fehlt sie (z. B. alter Code auf dem Board), zeigt das GUI «–» und keine rote Linie.
 - `D,<zeit ms>,<IMU 1: ok,ax,ay,az,gx,gy,gz,neigung>,<IMU 2: gleich>,<winkel>,<abweichung>,<zu weit>,<zustand>`:
   50 Mal pro Sekunde. ax/ay/az in tausendstel g, gx/gy/gz in Grad/s, Winkel in Zehntelgrad.
 - `V,<abweichung x10>`: ab Stufe 6 vor jeder D-Zeile, die Abweichung nur aus der Beschleunigung

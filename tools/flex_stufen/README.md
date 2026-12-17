@@ -6,7 +6,7 @@ Klappt eine Stufe nicht, wisst ihr genau, welches Teil schuld ist.
 | Stufe | Was neu dazukommt | Was ihr prüft |
 |---|---|---|
 | 1 Sensor | nur A0 lesen (ADC-Rohwert, Widerstand) | Ändert sich der Wert beim Biegen? Ist er ruhig? Liegt er zwischen 100 und 3995? |
-| 2 Grenzwert | Referenz setzen, Abweichung in %, Grenzwert 5 % mit Hysterese | Wird «Zu weit» ab 5 % rot und erst unter 3 % wieder grau (frühestens nach 0,5 s)? Wie viele % sind 5°, 10°, 15°? |
+| 2 Grenzwert | Referenz setzen, Abweichung in %, Grenzwert 1 % mit Hysterese 2 % | Wird «Zu weit» ab 1 % rot und erst unter −1 % wieder grau (frühestens nach 0,5 s)? Die genauen Zahlen zeigt das GUI (kommen vom Feather). Wie viele % sind 5°, 10°, 15°? |
 | 3 Taste + LED | Taste D5 setzt die Referenz, **rote LED auf dem Feather** leuchtet bei «zu weit» | Reagiert die Taste? Leuchtet die LED zur gleichen Zeit wie «Zu weit» im GUI? |
 | 4 Motor | DRV2605L, Motor vibriert bei «zu weit» | Wird der DRV2605L gefunden? Vibriert der Motor? Hört er wieder auf? |
 | 5 Komplett | der richtige Code `jointsense_flex/jointsense_flex.ino` | Ganzer Ablauf mit Einmessen, Ausfall-Erkennung, Watchdog |

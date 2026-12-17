@@ -132,6 +132,7 @@
   <div class="karte" id="karteAlarm" hidden><div class="name">Zu weit (Alarm)</div><div class="wert" id="anzeigeAlarm">–</div></div>
   <div class="karte" id="karteMotor"><div class="name">Motor</div><div class="wert" id="anzeigeMotor">–</div></div>
   <div class="karte" id="karteAbweichung"><div class="name">Abweichung</div><div class="wert" id="anzeigeAbweichung">–</div></div>
+  <div class="karte" id="karteGrenzwert"><div class="name">Grenzwert (vom Feather)</div><div class="wert" id="anzeigeGrenzwert">–</div></div>
   <div class="karte"><div class="name">Widerstand</div><div class="wert" id="anzeigeWiderstand">–</div></div>
   <div class="karte"><div class="name">ADC-Rohwert</div><div class="wert" id="anzeigeAdc">–</div></div>
   <div class="karte"><div class="name">Datenrate (Zeilen/s)</div><div class="wert" id="anzeigeRate">0</div></div>
@@ -161,25 +162,26 @@ const ZUSTANDSTEXTE = ["Keine Referenz", "Bereit", "Einmessen", "Sensor-Ausfall"
 // Stufen-Test: Namen und Checklisten. Stufe 1-4 schickt tools/flex_stufen (S-Zeile).
 // Kommt keine S-Zeile, läuft der komplette Code jointsense_flex = Stufe 5.
 const STUFEN_NAMEN = { 1: "Sensor", 2: "Grenzwert", 3: "Taste + LED", 4: "Motor", 5: "Komplett" };
+// {grenz} und {aus} werden durch die Werte vom Feather ersetzt (G-Zeile), siehe einstellungText().
 const STUFEN_CHECKLISTEN = {
   1: ["Datenrate etwa 50", "ADC-Wert ändert sich beim Biegen", "ADC-Wert ist ruhig, wenn der Arm still ist",
       "ADC-Wert bleibt zwischen 100 und 3995 (kein Kabel-Hinweis)"],
   2: ["Arm entspannt gestreckt, «Referenz setzen» drücken, Zustand wird «Bereit»",
-      "Überstrecken: Abweichung steigt, ab 5 % wird «Zu weit» rot",
-      "Zurück: «Zu weit» geht erst unter 3 % aus (Hysterese), frühestens nach 0,5 s", "Notieren: wie viele % sind 5°, 10°, 15°?"],
+      "Überstrecken: Abweichung steigt, ab {grenz} wird «Zu weit» rot",
+      "Zurück: «Zu weit» geht erst unter {aus} aus (Hysterese), frühestens nach 0,5 s", "Notieren: wie viele % sind 5°, 10°, 15°?"],
   3: ["Taste am Gerät drücken: Ereignis «Taste gedrueckt» und neue Referenz",
       "Rote LED auf dem Feather leuchtet genau dann, wenn «Zu weit» rot ist"],
   4: ["Ereignis «DRV2605L gefunden» (sonst Kabel SDA, SCL, VIN, GND prüfen und Stufe 4 nochmals drücken)",
-      "Überstrecken: Motor vibriert", "Knapp an der Grenze halten: kein Rattern", "Zurück unter 3 %: Motor hört auf"],
+      "Überstrecken: Motor vibriert", "Knapp an der Grenze halten: kein Rattern", "Zurück unter {aus}: Motor hört auf"],
   5: ["Einmessen mit Knopf oder Taste: Motor vibriert kurz", "Überstrecken: Motor vibriert",
       "Für Stufe 1–4: tools/flex_stufen/flex_stufen.ino hochladen"]
 };
 
 // ---------- Daten ----------
 const daten = {
-  grenzwertProzent: 5.0,     // aus der G-Zeile
-  hystereseProzent: 2.0,
-  motorStaerke: 100,
+  grenzwertProzent: null,    // aus der G-Zeile, null = noch keine G-Zeile (dann zeigt das GUI «–»)
+  hystereseProzent: null,
+  motorStaerke: null,
   adc: null,
   widerstandOhm: null,
   abweichungProzent: null,
@@ -190,6 +192,31 @@ const daten = {
   punkte: [],               // {zeitMs, abweichung, adc} (zeitMs = Zeit vom Feather)
   zeilenZeiten: []          // Empfangszeiten der D-Zeilen (für die Datenrate)
 };
+
+// Prozentwert als kurzer Text, z. B. 1 -> "1 %", -1 -> "−1 %", 2.5 -> "2.5 %".
+function prozentText(wert) {
+  const gerundet = Math.round(wert * 10) / 10;
+  const text = Number.isInteger(gerundet) ? String(Math.abs(gerundet)) : Math.abs(gerundet).toFixed(1);
+  return (gerundet < 0 ? "−" : "") + text + " %";
+}
+
+// Ersetzt {grenz} und {aus} in einem Checklisten-Text durch die Werte vom Feather.
+// Ohne G-Zeile steht dort ein Wort statt einer Zahl (das GUI rät keine Zahl).
+function einstellungText(punkt) {
+  const g = daten.grenzwertProzent;
+  const h = daten.hystereseProzent;
+  const grenz = g === null ? "dem Grenzwert" : prozentText(g);
+  const aus = (g === null || h === null) ? "Grenzwert − Hysterese" : prozentText(g - h);
+  return punkt.replace("{grenz}", grenz).replace("{aus}", aus);
+}
+
+// Text für die Karte «Grenzwert», z. B. "1 % · aus unter −1 %". "–" = noch keine G-Zeile.
+function grenzwertKarteText() {
+  const g = daten.grenzwertProzent;
+  const h = daten.hystereseProzent;
+  if (g === null || h === null) return "–";
+  return prozentText(g) + " · aus unter " + prozentText(g - h);
+}
 
 // Prüft, ob ein Text eine ganze Zahl ist (auch negativ). Gibt die Zahl oder null zurück.
 function ganzeZahl(text) {
@@ -816,7 +843,8 @@ if (typeof document !== "undefined") {
     const h = hoehe - oben - unten;
 
     // Y-Bereich: mindestens -10 % bis Grenzwert + 10 %, wächst mit den Werten
-    let yMin = -10, yMax = daten.grenzwertProzent + 10;
+    const grenzwert = daten.grenzwertProzent;   // null = noch keine G-Zeile, dann keine rote Linie
+    let yMin = -10, yMax = (grenzwert === null ? 0 : grenzwert) + 10;
     for (const p of daten.punkte) {
       if (p.abweichung < yMin) yMin = p.abweichung;
       if (p.abweichung > yMax) yMax = p.abweichung;
@@ -840,14 +868,16 @@ if (typeof document !== "undefined") {
     g.fillText("-10 s", links, hoehe - 6);
     g.fillText("jetzt", links + w - 26, hoehe - 6);
 
-    // Grenzwert-Linie
-    g.strokeStyle = farbe("--grenze");
-    g.setLineDash([6, 4]);
-    g.beginPath();
-    g.moveTo(links, yPixel(daten.grenzwertProzent));
-    g.lineTo(links + w, yPixel(daten.grenzwertProzent));
-    g.stroke();
-    g.setLineDash([]);
+    // Grenzwert-Linie (nur mit dem Wert vom Feather)
+    if (grenzwert !== null) {
+      g.strokeStyle = farbe("--grenze");
+      g.setLineDash([6, 4]);
+      g.beginPath();
+      g.moveTo(links, yPixel(grenzwert));
+      g.lineTo(links + w, yPixel(grenzwert));
+      g.stroke();
+      g.setLineDash([]);
+    }
 
     // Verlauf
     if (daten.punkte.length > 1) {
@@ -865,7 +895,7 @@ if (typeof document !== "undefined") {
   }
 
   // Stufen-Teil auffrischen: Stufen-Text, Knöpfe, welche Karten sichtbar sind, Checkliste.
-  let gezeigteChecklisteStufe = null;  // für welche Stufe die Checkliste gerade aufgebaut ist
+  let gezeigteCheckliste = null;  // für welche Stufe und welche Werte die Checkliste gerade aufgebaut ist
   function stufenAuffrischen() {
     const s = aktuelleStufe();
     const verbunden = schreiber !== null;
@@ -889,6 +919,8 @@ if (typeof document !== "undefined") {
     // Welche Karten gehören zu welcher Stufe?
     document.getElementById("karteZustand").hidden = s < 2;
     document.getElementById("karteAbweichung").hidden = s < 2;
+    document.getElementById("karteGrenzwert").hidden = s < 2;
+    document.getElementById("anzeigeGrenzwert").textContent = grenzwertKarteText();
     document.getElementById("karteAlarm").hidden = s < 2 || s > 4;   // im Stufen-Test ab Stufe 2
     document.getElementById("karteMotor").hidden = s < 4;
     knopfEinmessen.hidden = s < 2;
@@ -903,9 +935,11 @@ if (typeof document !== "undefined") {
     kabel.textContent = kabelText;
     kabel.hidden = kabelText === "";
 
-    // Checkliste nur neu aufbauen, wenn die Stufe wechselt (sonst gehen die Häkchen verloren)
-    if (gezeigteChecklisteStufe !== s) {
-      gezeigteChecklisteStufe = s;
+    // Checkliste nur neu aufbauen, wenn die Stufe oder die Werte vom Feather wechseln
+    // (sonst gehen die Häkchen verloren)
+    const checklisteSchluessel = s + " " + daten.grenzwertProzent + " " + daten.hystereseProzent;
+    if (gezeigteCheckliste !== checklisteSchluessel) {
+      gezeigteCheckliste = checklisteSchluessel;
       const liste = document.getElementById("checkliste");
       liste.textContent = "";
       for (const punkt of STUFEN_CHECKLISTEN[s]) {
@@ -913,7 +947,7 @@ if (typeof document !== "undefined") {
         const label = document.createElement("label");
         const kasten = document.createElement("input");
         kasten.type = "checkbox";
-        label.append(kasten, " " + punkt);
+        label.append(kasten, " " + einstellungText(punkt));
         eintrag.append(label);
         liste.append(eintrag);
       }

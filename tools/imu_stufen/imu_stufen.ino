@@ -49,7 +49,7 @@
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
-const float GRENZWERT_GRAD = 3.0f;      // ab so viel Abweichung ist es "zu weit"
+const float GRENZWERT_GRAD = 1.0f;      // ab so viel Abweichung ist es "zu weit"
 const float HYSTERESE_GRAD = 2.0f;      // "zu weit" endet erst unter Grenzwert - Hysterese
 const uint32_t ENTPRELL_MS = 80;
 // Scharnier-Achse jeder IMU (ACHSE_X, ACHSE_Y oder ACHSE_Z, siehe stufen_logik.h).

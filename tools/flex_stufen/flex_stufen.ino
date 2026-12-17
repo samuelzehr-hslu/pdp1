@@ -2,7 +2,7 @@
 //
 // Wozu? Schritt für Schritt prüfen, ob die Hardware geht. Jede Stufe bringt EIN neues Teil dazu:
 //   Stufe 1  Sensor      : nur A0 lesen (ADC-Rohwert und Widerstand)
-//   Stufe 2  Grenzwert   : + Referenz setzen, Abweichung in %, Grenzwert 5 % mit Hysterese
+//   Stufe 2  Grenzwert   : + Referenz setzen, Abweichung in %, Grenzwert (GRENZWERT_PROZENT) mit Hysterese
 //   Stufe 3  Taste + LED : + Taste D5 setzt die Referenz, rote LED auf dem Board = "zu weit"
 //   Stufe 4  Motor       : + DRV2605L, Motor vibriert bei "zu weit"
 //   Stufe 5  Komplett    : das ist NICHT dieser Sketch, sondern jointsense_flex/jointsense_flex.ino
@@ -38,7 +38,7 @@
 
 // ---------- 1. Einstellungen (hier dürft ihr Werte ändern) ----------
 
-const float GRENZWERT_PROZENT = 3.0f;   // ab so viel Abweichung ist es "zu weit"
+const float GRENZWERT_PROZENT = 1.0f;   // ab so viel Abweichung ist es "zu weit"
 const float HYSTERESE_PROZENT = 2.0f;   // "zu weit" endet erst unter Grenzwert - Hysterese
 const uint32_t ENTPRELL_MS = 80;        // so lange muss die Abweichung über dem Grenzwert sein
 const uint32_t MINDEST_AN_MS = 500;     // einmal an, bleibt der Alarm mindestens so lange an

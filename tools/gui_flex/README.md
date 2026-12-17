@@ -42,6 +42,7 @@ Die Anleitung steht in `tools/flex_stufen/README.md`.
 | Zustand | «Keine Referenz», «Bereit», «Einmessen», «Sensor-Ausfall» oder «Motor-Ausfall» |
 | Motor | an oder aus |
 | Abweichung | Prozent Abweichung vom eingemessenen Widerstand. **Positiv = Richtung Überstreckung**, negativ = Beugen |
+| Grenzwert (vom Feather) | Grenzwert und ab wann der Alarm wieder ausgeht (Grenzwert − Hysterese), so wie es im laufenden Code steht. «–» = Feather hat noch keine Einstellungen geschickt |
 | Widerstand | Widerstand des Flex-Sensors in kΩ (z. B. `21.5 kΩ`). `0.0 kΩ` = ungültiger Messwert |
 | ADC-Rohwert | Rohwert von A0 (0 bis 4095). Gültig ist 100 bis 3995 |
 | Datenrate | Datenzeilen pro Sekunde (soll etwa 50 sein) |
@@ -75,6 +76,7 @@ Dateiformat, Spalten und Auswertung mit Excel oder Python: `messungen/README.md`
 Der Feather schickt Textzeilen mit 115200 Baud:
 
 - `G,<grenzwert x10>,<hysterese x10>,<motorstärke>`: Einstellungen, nach dem Start und beim Verbinden
+  Grenzwert, Hysterese und die Zahlen in der Checkliste kommen **nur** aus dieser Zeile. Fehlt sie (z. B. alter Code auf dem Feather), zeigt das GUI «–» und keine rote Linie.
 - `D,<zeit ms>,<adc>,<widerstand Ohm>,<abweichung x10>,<motor 0/1>,<zustand 0-4>`: 50 Mal pro Sekunde
 - `E,<text>`: Ereignisse
 - `S,<stufe 1-4>`: nur im Stufen-Test. Dort ist das 5. Feld der D-Zeile «zu weit» (Alarm) statt «Motor».
